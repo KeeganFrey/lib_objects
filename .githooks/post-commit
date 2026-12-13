@@ -1,0 +1,49 @@
+#!/bin/sh
+# Runs an AI review of each new commit in the background and saves the
+# findings to reviews/<short-sha>.md. The commit itself is never blocked.
+#
+# Skip a review for one commit:   CLAUDE_REVIEW=0 git commit ...
+# Turn it off for the repo:       git config hooks.claudeReview false
+
+[ "$CLAUDE_REVIEW" = "0" ] && exit 0
+[ "$(git config --bool hooks.claudeReview)" = "false" ] && exit 0
+
+# Rebases, cherry-picks and `git am` create many commits at once; skip them.
+for state in rebase-merge rebase-apply CHERRY_PICK_HEAD; do
+    [ -e "$(git rev-parse --git-path "$state")" ] && exit 0
+done
+
+# Find the Claude Code CLI (on PATH, or where its installer puts it).
+CLAUDE=$(command -v claude 2>/dev/null)
+[ -z "$CLAUDE" ] && [ -x "$HOME/.local/bin/claude.exe" ] && CLAUDE="$HOME/.local/bin/claude.exe"
+[ -z "$CLAUDE" ] && [ -x "$HOME/.local/bin/claude" ] && CLAUDE="$HOME/.local/bin/claude"
+if [ -z "$CLAUDE" ]; then
+    echo "post-commit: claude CLI not found; skipping AI review" >&2
+    exit 0
+fi
+
+top=$(git rev-parse --show-toplevel)
+sha=$(git rev-parse --short HEAD)
+mkdir -p "$top/reviews"
+out="$top/reviews/$sha.md"
+
+prompt="You are reviewing a single git commit, $sha, in this repository. Its full
+patch is on stdin. Look for real defects: bugs, logic errors, resource leaks,
+error-handling gaps, security problems, and places where the code does not match
+the commit message. You may read other files in the repository for context.
+Do not suggest style changes. For each finding give the file and line, what is
+wrong, and a concrete scenario where it breaks. If there are no real problems,
+say so in one line."
+
+# Read-only tools only: the review can look around but cannot change anything.
+(
+    cd "$top" &&
+    git show --stat --patch HEAD |
+        "$CLAUDE" -p "$prompt" \
+            --allowedTools "Read" "Grep" "Glob" \
+                "Bash(git show:*)" "Bash(git log:*)" "Bash(git diff:*)" "Bash(git blame:*)" \
+            > "$out" 2>&1
+) </dev/null >/dev/null 2>&1 &
+
+echo "post-commit: AI review of $sha started -> reviews/$sha.md"
+exit 0
