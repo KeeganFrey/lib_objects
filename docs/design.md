@@ -1,14 +1,12 @@
 # lib_objects — Design Note
 
-**Status:** Draft v0.3 — context, refcounting and thread safety
+**Status:** Draft v0.4 — context, refcounting and thread safety
 **Language:** C
 **Target:** Library for handling object geometry and properties
 
-> **How to use this document**
-> Sections marked **🔶 DECISION** need your input. Each lists the options and a
-> suggested default (**→ Suggested**). Accept it, change it, or write your own,
-> then replace the marker with **✅ DECIDED:** and your choice.
-> A summary of all open decisions is in [§12](#12-decision-summary).
+> **Open decisions** are marked **🔶 DECISION**, with the options and a
+> suggested default (**→ Suggested**). Everything else in this document is
+> decided. All decisions are summarized in [§12](#12-decision-summary).
 
 ---
 
@@ -34,7 +32,7 @@ simulation:
   properties, support point)
 - Creation/destruction of shapes that own variable-size data (hulls, meshes)
 - OBJ file loading
-- **✅ DECIDED:** Standalone math library
+- Standalone math library
 
 **Non-goals (for now)**
 - Collision detection between pairs of shapes (narrow phase)
@@ -43,20 +41,19 @@ simulation:
 - Rendering
 - Non-OBJ files (glTF, etc.)
 - Soft bodies, fluids, cloth
-**✅ DECIDED:**
 - Transforms and dynamic characteristics of the objects will be in other libraries
 
 ---
 
 ## 3. Conventions
 
-**✅ DECIDED:** The library is written in C17. All compiled programs should have
-the .exe extension on Windows and .x on Linux/macOS. **✅ DECIDED:** All
+The library is written in C17. All compiled programs should have
+the .exe extension on Windows and .x on Linux/macOS. All
 non-integer numbers are a typedef `real` in place of float or double; if floating point
 accuracy errors are found this will make it easy to switch to double or a more
 exotic system like Q24.8. This should also help to keep all of the
 libraries/engines the same by having them not define `real` multiple times. All
-matrices will be column major and act on column vectors. **✅ DECIDED:** Any
+matrices will be column major and act on column vectors. Any
 functions/structs/macros specific to the objects library should have the prefix
 lobj_.
 
@@ -73,17 +70,19 @@ Other style conventions:
   return small values by value
 - No global mutable state
 - Functions that can fail (allocation, invalid input, etc.) have a
-`lobj_result *err` pointer passed in. The `lobj_result` enum will have values
-`LOBJ_OK` == 0, `LOBJ_ERR_OUT_OF_MEMORY`, `LOBJ_ERR_INVALID_ARG` as well as
-anything else found to be needed during development.
+  `lobj_result *err` pointer passed in. The `lobj_result` enum will have values
+  `LOBJ_OK` == 0, `LOBJ_ERR_OUT_OF_MEMORY`, `LOBJ_ERR_INVALID_ARG` as well as
+  anything else found to be needed during development. Every such function
+  **always** writes `*err`, including `LOBJ_OK` on success, so callers never
+  need to initialize it. `err` must not be NULL.
 
 The library will also contain a test suite to make sure that APIs meet the
 specifications set out and new changes do not break the already merged code.
 These tests will be standalone C unless the library exposes a Python API,
 in which case pytest will be used.
 
-**✅ DECIDED:** For the implementation, the simulation and coordinates will use
-the right-hand rule convention. Y will be up/down. **✅ DECIDED:** The units will
+For the implementation, the simulation and coordinates will use
+the right-hand rule convention. Y will be up/down. The units will
 be metric. If applicable, rotations will use quaternions. All shapes are defined
 in their own local space, centered on the origin (or with an explicit local
 center). World placement will be a separate transform done by the physics and
@@ -181,7 +180,7 @@ the epsilon used when building convex hulls), and allocation statistics.
 
 ### 4.5 Thread safety
 
-**✅ DECIDED:** contexts and shapes may be shared across threads.
+Contexts and shapes may be shared across threads.
 
 - **Configuration is immutable after `lobj_init`** (the allocator and any
   future settings), so threads can read it without locks.
@@ -209,6 +208,7 @@ if (!lobj) { /* handle err */ }
 
 lobj_shape hull;
 lobj_convex_hull_create(lobj, points, count, &hull, &err);
+if (err != LOBJ_OK) { /* hull is LOBJ_SHAPE_NONE; handle err */ }
 
 lobj_aabb box = lobj_shape_local_aabb(&hull); /* pure: no context needed */
 
@@ -225,7 +225,7 @@ lobj_shutdown(lobj);
 ## 5. Math types
 
 Minimal set; only what shapes and mass properties need.
-**✅ DECIDED:** Note: padding may be added to vec3 if needed in the future.
+Padding may be added to `lobj_vec3` in the future if needed.
 
 `real` is deliberately **not** prefixed: it is shared by all of the
 libraries/engines (§3). It should live in one small shared header (e.g.
@@ -243,13 +243,13 @@ typedef struct { lobj_vec3 c[3]; }		lobj_mat3;
 typedef struct { lobj_vec4 c[4]; }		lobj_mat4;
 
 typedef struct {
-    lobj_vec3 position;
-    lobj_quat rotation;
+	lobj_vec3 position;
+	lobj_quat rotation;
 } lobj_transform;
 
 typedef struct {
-    lobj_vec3 min;
-    lobj_vec3 max;
+	lobj_vec3 min;
+	lobj_vec3 max;
 } lobj_aabb;
 ```
 
@@ -258,7 +258,7 @@ typedef struct {
 ## 6. Shapes
 
 ### 6.1 Shape types
-**✅ DECIDED:**
+
 | Shape        | Parameters                              | Size     | Phase |
 |--------------|-----------------------------------------|----------|-------|
 | Sphere       | radius                                  | fixed    | 1     |
@@ -266,14 +266,14 @@ typedef struct {
 | Capsule      | radius, half-height (along local Y)     | fixed    | 1     |
 | Cylinder     | radius, half-height                     | fixed    | 2     |
 | Convex hull  | vertices (+ faces/edges for collision)  | variable | 2     |
-| .obj file    | vertices, indices (static after load)   | variable | 3     |
 | Triangle mesh| vertices, indices (static only)         | variable | 3     |
+|.obj file load| mesh that loads using a .obj input      | variable | 3     |
 | Compound     | list of (child shape, local transform)  | variable | 4     |
 | Plane        | normal, offset (infinite, static only)  | fixed    | ?     |
 
 ### 6.2 Representation
 
-**✅ DECIDED:** option (a):
+Shapes are a **tagged union**:
 
 ```c
 typedef enum {
@@ -331,8 +331,9 @@ collision detection (GJK/EPA) in the engine.
 ---
 
 ## 7. Materials
-**✅ DECIDED:** Dynamic + static friction
-**✅ DECIDED:** No combine helper at the moment
+Friction has separate static and dynamic coefficients. There is no helper for
+combining the materials of two touching objects at the moment.
+
 ```c
 typedef struct {
     /* kg/m^3 */
@@ -349,8 +350,8 @@ typedef struct {
 typedef struct {
 	lobj_vec4 color;          /* rgba */
 	/* Not sure on this one at the moment. This will likely need to be loaded
-     * from a file.
-     */
+	 * from a file.
+	 */
 	void *texture;
 } lobj_render_material;
 
@@ -386,19 +387,46 @@ lobj_mass_props lobj_mass_props_static(void);
 `lobj_mass_props_from_shape` fails with `LOBJ_ERR_INVALID_ARG` and returns
 `lobj_mass_props_static()` when:
 
-- `density <= 0`, or the shape has zero volume (would divide by zero in
-  `inv_mass = 1 / mass`);
+- `density` is not finite and positive (this also rejects NaN and infinity;
+  implementations test `!(density > 0) || !isfinite(density)`, because
+  `NaN <= 0` is false);
+- any dimension is invalid. Each one is checked individually, not just the
+  resulting volume (two negative box half-extents would give a positive
+  volume):
+  - sphere, capsule, cylinder: `radius > 0`, `half_height >= 0` (capsule) or
+    `> 0` (cylinder), all finite;
+  - box: every half-extent `> 0` and finite;
+  - convex hull: validated when it is created (§9.2). Very small or nearly
+    flat hulls are still caught by the check on the computed result below;
 - the shape is a **plane** or a **triangle mesh**. Both are static-only
   (§6.1): a plane has infinite volume, and a mesh need not be closed, so it
   has no well-defined volume. Use `lobj_mass_props_static()` for them;
-- the shape is `LOBJ_SHAPE_NONE`.
+- the shape is a **compound with a plane or mesh child** (at any depth),
+  because part of it has no defined mass;
+- the shape is `LOBJ_SHAPE_NONE`;
+- the **computed** result is unusable, even though every input passed the
+  checks above. With `real` = `float`, valid inputs can still underflow or
+  overflow: a sphere of radius `1e-20` has a volume of 0, and one of radius
+  `1e20` has an infinite mass. So the function computes the inverses and
+  then requires that the mass is positive and finite, and that `inv_mass` and
+  every entry of `inertia` and `inv_inertia` are finite. Checking the
+  computed inverses directly (rather than testing a determinant against 0)
+  catches inverses that overflow, and does not falsely reject small but valid
+  shapes whose determinant underflows to 0.
+
+How each shape is computed:
 
 - Primitives use closed-form formulas.
-- Convex hulls / meshes compute mass properties by decomposing into
-  tetrahedra (standard approach; Phase 2+).
-- Compound shapes combine children with the parallel-axis theorem.
-- **✅ DECIDED:** Inertia tensor is not diagonalized
-- **✅ DECIDED:** For infinite-mass / static objects, `inv_mass = 0` and
+- Convex hulls compute mass properties by decomposing into tetrahedra
+  (standard approach; Phase 2). Triangle meshes are static-only and are
+  rejected as above.
+- Compound shapes combine their children: each child's inertia tensor is first
+  rotated into the compound's space (`R · I · Rᵀ`, where `R` is the child's
+  rotation), then shifted to the compound's center of mass with the
+  parallel-axis theorem. Every child must itself be valid for
+  `lobj_mass_props_from_shape`.
+- Inertia tensor is not diagonalized
+- For infinite-mass / static objects, `inv_mass = 0` and
   `inv_inertia = 0`, obtained with `lobj_mass_props_static()`
 
 ---
@@ -411,7 +439,7 @@ compounds) need heap memory.
 
 ### 9.1 Allocator
 
-**✅ DECIDED:** Heap memory is allocated with `malloc`/`free` by default. A
+Heap memory is allocated with `malloc`/`free` by default. A
 program that builds on the library can supply its own `lobj_allocator` through
 `lobj_desc` when calling `lobj_init` (§4.2). The allocator is fixed for the
 lifetime of the context (§4.4 rule 5) and must be thread-safe (§4.5).
@@ -426,14 +454,17 @@ typedef struct lobj_allocator {
 
 ### 9.2 Sharing and reference counting
 
-**✅ DECIDED:** Shapes with heap data are shared by pointer, and the
+Shapes with heap data are shared by pointer, and the
 **library** manages their reference count through `lobj_shape_ref` and
 `lobj_shape_unref`. This is the standard C pattern (GObject's
 `g_object_ref`/`g_object_unref`, cairo, CoreFoundation, FFmpeg's
 `av_buffer_ref`/`av_buffer_unref`).
 
 ```c
-/* Create: the new shape starts with refcount 1, owned by the caller. */
+/* Create: the new shape starts with refcount 1, owned by the caller.
+ * On failure *out is set to LOBJ_SHAPE_NONE (safe to unref, does nothing).
+ * Fails with LOBJ_ERR_INVALID_ARG for fewer than 4 points, non-finite
+ * coordinates, or points that are all coplanar (zero volume). */
 void lobj_convex_hull_create(lobj_ctx *lobj, const lobj_vec3 *points,
                              size_t count, lobj_shape *out, lobj_result *err);
 
@@ -455,11 +486,21 @@ Rules:
   may be used while an owner keeps the shape alive, but must never be unref'd.
   This rules out the double free that would happen if two struct copies were
   both destroyed.
+- **Every `*_create` function sets `*out` on failure** to an empty shape
+  (`LOBJ_SHAPE_NONE`), so callers never see an uninitialized shape. Calling
+  `lobj_shape_unref` on an empty shape does nothing.
 - **Fixed-size shapes behave the same way.** For spheres, boxes, capsules,
   cylinders and planes, `ref` is a plain copy and `unref` does nothing, so
   callers can treat every shape identically.
-- **Compounds own references to their children.** Creating a compound refs
-  each child; releasing the compound unrefs them.
+- **Compounds hold their own references to their children** (§9.3); they do
+  not take ownership away from the caller.
+- **Children must come from the same context as the compound.** Compound
+  creation fails with `LOBJ_ERR_INVALID_ARG` if any heap-owned child was
+  created with a different context (each heap object stores its context, so
+  this is checked directly). Otherwise shutting down the child's context
+  would leave the compound pointing at freed memory, and releasing the
+  compound would free the child with the wrong allocator. Fixed-size children
+  have no context and are always accepted.
 - **Thread-safe.** The count is updated atomically (§4.5), so different
   threads may ref and unref the same shape.
 - **No deep copy.** Shape data is immutable after creation, so two references
@@ -467,6 +508,68 @@ Rules:
   a use case appears (e.g. building a modified mesh), but nothing depends on it.
 - `lobj_shape_unref` replaces the earlier `lobj_shape_destroy`. Code that never
   shares shapes simply calls create once and `unref` once.
+
+### 9.3 Compounds and their children
+
+A compound is built **in one call** from an array of children, each with its
+own transform relative to the compound:
+
+```c
+typedef struct {
+    lobj_shape     shape;   /* borrowed: the compound takes its own reference */
+    lobj_transform local;   /* child placement in the compound's local space */
+} lobj_compound_child;
+
+/* Fails with LOBJ_ERR_INVALID_ARG (and sets *out to LOBJ_SHAPE_NONE) if
+ * count == 0, any child is LOBJ_SHAPE_NONE, any heap-owned child was
+ * created with a different context, or any child transform is invalid:
+ * its position must be finite and its rotation a finite, non-zero
+ * quaternion. The rotation is normalized when stored, so a zero-initialized
+ * transform (quaternion 0,0,0,0) is rejected rather than silently accepted. */
+void lobj_compound_create(lobj_ctx *lobj, const lobj_compound_child *children,
+                          size_t count, lobj_shape *out, lobj_result *err);
+```
+
+**The compound takes a reference, not ownership.** Creating a compound calls
+`lobj_shape_ref` on each child, so the compound holds **its own** reference
+alongside the caller's. The caller still owns the reference it had and must
+`unref` it as usual, before or after the compound; the order does not
+matter. A child is freed only when its last reference is released.
+
+```c
+lobj_convex_hull_create(lobj, pts, n, &leg, &err);          /* leg: 1 (caller)       */
+
+lobj_compound_child kids[] = { { leg, leg_transform } };
+lobj_compound_create(lobj, kids, 1, &table, &err);          /* leg: 2 (+ compound)   */
+
+lobj_shape_unref(lobj, &leg, &err);                         /* leg: 1                */
+lobj_shape_unref(lobj, &table, &err);                       /* table freed; leg: 0,
+                                                               freed                 */
+```
+
+This keeps one rule for every shape: **each `*_create` or `lobj_shape_ref`
+made by the caller is matched by exactly one `lobj_shape_unref` from the
+caller.** Nothing the caller creates is ever freed on its behalf, and a
+forgotten `unref` is reported by the debug `live_objects` check at
+`lobj_shutdown`.
+
+**Compounds are immutable.** Like every other shape, a compound cannot gain or
+lose children after it is created, which is what keeps sharing across threads
+lock-free (§4.5). Because a compound must have at least one child, there is no
+empty or partially built state for callers to check. To change a compound,
+create a new one from the updated child list and `unref` the old one; this is
+cheap because children are shared, not copied.
+
+**Alternatives considered:**
+
+- *Transferring ownership* (the compound takes over the caller's reference).
+  Rejected: some objects the caller creates would then be freed by the
+  library instead, breaking the "every create is matched by your own `unref`"
+  rule.
+- *Children owned only by the user* (the compound borrows them without a
+  reference). Rejected: nothing stops a child from being freed while a
+  compound still points at it, and adding or removing children later would
+  make compounds mutable, so sharing them across threads would need locks.
 
 ---
 
@@ -487,13 +590,12 @@ lib_objects/
 └── CMakeLists.txt
 ```
 
-> **🔶 DECISION D17 — Build system**
-> - **CMake** — de facto standard, works with Visual Studio, MinGW, Linux, macOS
-> - Plain Makefile — simpler, but awkward on Windows
-> - Meson — clean, less common
->
-> **→ Suggested: CMake.** You're on Windows; CMake integrates with Visual
-> Studio / VS Code and everything else.
+**Build system:** the library, tests and examples are built with **CMake**. It
+works with Visual Studio, MinGW, Linux and macOS, and integrates with VS Code.
+
+**Tests** live in `tests/`, one test file per module (for example
+`tests/test_shape.c`), and are built and run through CMake's `ctest`. Test-only
+helpers such as the preset materials (§7) also go in `tests/`.
 
 > **🔶 DECISION D18 — Test framework**
 > - **Unity** (ThrowTheSwitch) — small, popular C test framework
@@ -555,5 +657,5 @@ The plane shape has no phase yet.
 | D16 | Shared shape data         | Library-managed refcount: `lobj_shape_ref` / `lobj_shape_unref` | §9.2 |
 | D19 | Context type              | `lobj_ctx`, passed as `lobj_ctx *lobj`                    | §4   |
 | D20 | Threads                   | Contexts and shapes shareable; atomic counters only       | §4.5 |
-| D17 | Build system              | **Open** — suggested: CMake                               | §10  |
+| D17 | Build system              | CMake                                                     | §10  |
 | D18 | Test framework            | **Open** — suggested: single-header (utest.h / greatest)  | §10  |
