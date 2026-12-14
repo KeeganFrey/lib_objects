@@ -609,6 +609,17 @@ helpers such as the preset materials (§7) also go in `tests/`.
 AABBs of rotated shapes, support functions in axis and diagonal directions,
 and floating-point tolerance helpers.
 
+**Numeric edge cases are specified by tests, not by this note.** This note
+states the rule ("fails with `LOBJ_ERR_INVALID_ARG` if the result is not
+finite", "the rotation must be a finite, non-zero quaternion") but not every
+input that triggers it. The exact cases are pinned down by unit tests in
+`tests/`, which are the reference for them: NaN and infinite inputs, zero and
+negative dimensions, `float` underflow and overflow (very small or very large
+shapes), degenerate geometry (coplanar hull points, empty compounds),
+zero-initialized transforms, and objects from the wrong context. When an
+implementation finds a new edge case, it gets a test, and this note changes
+only if the rule itself changes.
+
 **Compiler warnings:** build with `-Wall -Wextra -Wpedantic` (GCC/Clang) or
 `/W4` (MSVC), and treat warnings as errors in CI.
 
