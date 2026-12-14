@@ -1,6 +1,6 @@
 # lib_objects — Design Note
 
-**Status:** Draft v0.2 — with user edits
+**Status:** Draft v0.3 — context, refcounting and thread safety
 **Language:** C
 **Target:** Library for handling object geometry and properties
 
@@ -61,9 +61,9 @@ functions/structs/macros specific to the objects library should have the prefix
 lobj_.
 
 Other style conventions:
-- To use the library, a `lobj_init()` call is made setting up a `struct lobj`.
-  This allows for shared access to library-lifetime objects such as
-  user-defined allocators. See [§4](#4-library-context-struct-lobj).
+- To use the library, a `lobj_init()` call is made setting up a `lobj_ctx`
+  (`struct lobj_ctx`). This allows for shared access to library-lifetime
+  objects such as user-defined allocators. See [§4](#4-library-context-lobj_ctx).
 - Types: `lobj_vec3`, `lobj_shape`, `lobj_material` (lowercase, `typedef struct`)
 - Functions: `lobj_<module>_<verb>` — e.g. `lobj_shape_compute_aabb`,
   `lobj_vec3_add`
@@ -91,7 +91,7 @@ rendering engines respectively.
 
 ---
 
-## 4. Library context (`struct lobj`)
+## 4. Library context (`lobj_ctx`)
 
 Every program that uses the library creates a **context** with `lobj_init()`
 and passes it to the functions that need library-wide state. The context
@@ -111,9 +111,17 @@ still giving the library one place to find the allocator and other settings.
 
 ### 4.2 API
 
-```c
-typedef struct lobj lobj;              /* opaque: contents live in the .c file */
+The type is named `lobj_ctx`; the parameter and variable holding it are
+conventionally named `lobj`. Because the type and variable names differ, a
+`lobj` variable never hides the type: a second context can be declared in the
+same scope, and `sizeof(lobj_ctx)` always means the struct.
 
+```c
+/* Opaque: contents live in the .c file. Both `lobj_ctx *` and
+ * `struct lobj_ctx *` may be used. */
+typedef struct lobj_ctx lobj_ctx;
+
+/* lobj_allocator is defined in §9; in the headers it is declared before this. */
 typedef struct {
     /* NULL = default malloc/free. Copied into the context at init. */
     const lobj_allocator *allocator;
@@ -121,10 +129,10 @@ typedef struct {
 } lobj_desc;
 
 /* desc may be NULL to use all defaults. Returns NULL on failure. */
-lobj *lobj_init(const lobj_desc *desc, lobj_result *err);
+lobj_ctx *lobj_init(const lobj_desc *desc, lobj_result *err);
 
-/* Frees the context. All objects created with it must already be destroyed. */
-void  lobj_shutdown(lobj *lobj);
+/* Frees the context. Every object created with it must already be released. */
+void      lobj_shutdown(lobj_ctx *lobj);
 ```
 
 The context itself is allocated with the allocator given in `desc`, so a
@@ -136,10 +144,10 @@ reordered later without breaking code that uses the library.
 
 ### 4.3 Contents (initial)
 
-| Field          | Purpose                                                  |
-|----------------|----------------------------------------------------------|
-| `allocator`    | Copy of the user allocator, or the malloc/free default   |
-| `live_objects` | Debug builds only: count of live heap objects, checked at shutdown to catch leaks |
+| Field          | Mutable after init?  | Purpose                                         |
+|----------------|----------------------|-------------------------------------------------|
+| `allocator`    | No                   | Copy of the user allocator, or the malloc/free default |
+| `live_objects` | Yes, atomically      | Debug builds only: count of live heap objects, checked at shutdown to catch leaks |
 
 Candidates for later: a log/error callback, default geometric tolerances (e.g.
 the epsilon used when building convex hulls), and allocation statistics.
@@ -147,35 +155,68 @@ the epsilon used when building convex hulls), and allocation statistics.
 ### 4.4 Rules
 
 1. **Only functions that need it take it.** Functions that allocate, free, or
-   read library-wide settings take `lobj *lobj` as their **first** parameter.
-   Pure functions (math, volume, AABB, support, mass properties of primitives)
-   do **not**, so they stay usable anywhere and can be `static inline`.
-2. **Same context for create and destroy.** An object must be destroyed or
-   released with the context that created it. The context must outlive every
-   object created from it. Debug builds assert this at `lobj_shutdown`.
-3. **Shared objects.** Retaining and releasing a refcounted shape (§9) takes
-   the context, because the final release frees memory.
+   read library-wide settings take `lobj_ctx *lobj` as their **first**
+   parameter. Pure functions (math, volume, AABB, support, mass properties) do
+   **not**, so they stay usable anywhere and can be `static inline`.
+2. **Same context for create and release.** An object must be released with
+   the context that created it, and the context must outlive every object
+   created from it. Each heap object stores a pointer to its context, so debug
+   builds assert that the right context is passed, and `lobj_shutdown` asserts
+   that `live_objects` is 0.
+3. **Shared objects.** `lobj_shape_ref` and `lobj_shape_unref` (§9) take the
+   context, because the final release frees memory through its allocator.
 4. **Multiple contexts are allowed**, for example a separate context with an
    arena allocator for a level loader. Objects are never moved between
    contexts.
-5. **Thread safety.** The context is read-only after `lobj_init`, so it may be
-   shared between threads. The allocator must itself be thread-safe if
-   library functions are called from several threads at once. Any mutable
-   state added later (statistics, debug counters) must be atomic.
+5. **The allocator is fixed at init.** It can only be set through `lobj_desc`
+   when calling `lobj_init`; there is no function to change it afterwards.
+   This means:
+   - no thread can ever read the allocator while another changes it, so no
+     lock is needed;
+   - memory is always freed by the same allocator that allocated it. If the
+     allocator could change, every existing block would have to remember which
+     allocator it came from, or be moved, which is complex and error-prone.
 
-### 4.5 Example
+   A program that needs a different allocator creates another context (rule 4).
+
+### 4.5 Thread safety
+
+**✅ DECIDED:** contexts and shapes may be shared across threads.
+
+- **Configuration is immutable after `lobj_init`** (the allocator and any
+  future settings), so threads can read it without locks.
+- **The only state that changes after init is counters**: object refcounts
+  (§9) and the debug `live_objects` count. These are updated with C11
+  atomics (`<stdatomic.h>`), so no locks are needed for them either.
+- **Shape data never changes after creation** (hulls, meshes and compounds are
+  immutable), so any number of threads may read a shared shape at once.
+- **The allocator must be thread-safe**, because several threads may create or
+  release objects at the same time. The default `malloc`/`free` already is;
+  a custom allocator (such as an arena) must either be thread-safe or be used
+  by only one thread at a time.
+
+> **Note on MSVC:** `<stdatomic.h>` needs Visual Studio 2022 17.5 or later with
+> the `/experimental:c11atomics` flag. If that is a problem, the atomic
+> operations can be wrapped in a small `lobj_atomic.h` that uses the
+> `Interlocked*` functions on MSVC and `<stdatomic.h>` everywhere else.
+
+### 4.6 Example
 
 ```c
 lobj_result err;
-lobj *lobj = lobj_init(NULL, &err);        /* default allocator */
+lobj_ctx *lobj = lobj_init(NULL, &err);       /* default allocator */
 if (!lobj) { /* handle err */ }
 
 lobj_shape hull;
 lobj_convex_hull_create(lobj, points, count, &hull, &err);
 
-lobj_aabb box = lobj_shape_local_aabb(&hull);  /* pure: no context needed */
+lobj_aabb box = lobj_shape_local_aabb(&hull); /* pure: no context needed */
 
-lobj_shape_destroy(lobj, &hull, &err);
+lobj_shape shared = lobj_shape_ref(lobj, &hull);  /* refcount 2 */
+/* ... hand `shared` to another object or thread ... */
+
+lobj_shape_unref(lobj, &shared, &err);         /* refcount 1 */
+lobj_shape_unref(lobj, &hull, &err);           /* refcount 0: freed */
 lobj_shutdown(lobj);
 ```
 
@@ -236,9 +277,12 @@ typedef struct {
 
 ```c
 typedef enum {
+	LOBJ_SHAPE_NONE = 0,	/* empty; a zero-initialized lobj_shape */
 	LOBJ_SHAPE_SPHERE,
 	LOBJ_SHAPE_BOX,
 	LOBJ_SHAPE_CAPSULE,
+	LOBJ_SHAPE_CYLINDER,
+	LOBJ_SHAPE_PLANE,
 	LOBJ_SHAPE_CONVEX_HULL,
 	LOBJ_SHAPE_MESH,
 	LOBJ_SHAPE_COMPOUND,
@@ -248,8 +292,13 @@ typedef enum {
 typedef struct { real radius; }					lobj_sphere;
 typedef struct { lobj_vec3 half_extents; }			lobj_box;
 typedef struct { real radius, half_height; }		lobj_capsule;
-typedef struct lobj_convex_hull lobj_convex_hull;	/* opaque, heap-owned */
-typedef struct lobj_mesh        lobj_mesh;			/* opaque, heap-owned */
+typedef struct { real radius, half_height; }		lobj_cylinder;
+/* Points p with dot(normal, p) == offset; normal is unit length. */
+typedef struct { lobj_vec3 normal; real offset; }	lobj_plane;
+/* Opaque, heap-owned, refcounted (§9.2): */
+typedef struct lobj_convex_hull lobj_convex_hull;
+typedef struct lobj_mesh        lobj_mesh;
+typedef struct lobj_compound    lobj_compound;
 
 typedef struct {
 	lobj_shape_type type;
@@ -257,8 +306,11 @@ typedef struct {
 		lobj_sphere			sphere;
 		lobj_box			box;
 		lobj_capsule		capsule;
+		lobj_cylinder		cylinder;
+		lobj_plane			plane;
 		lobj_convex_hull	*hull;
 		lobj_mesh			*mesh;
+		lobj_compound		*compound;
 	};
 } lobj_shape;
 ```
@@ -323,8 +375,23 @@ typedef struct {
 	lobj_mat3 inv_inertia;
 } lobj_mass_props;
 
-lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density);
+/* Mass properties of a dynamic shape. Pure: no context needed. */
+lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
+                                           lobj_result *err);
+
+/* Mass properties of a static / infinite-mass object: everything 0. */
+lobj_mass_props lobj_mass_props_static(void);
 ```
+
+`lobj_mass_props_from_shape` fails with `LOBJ_ERR_INVALID_ARG` and returns
+`lobj_mass_props_static()` when:
+
+- `density <= 0`, or the shape has zero volume (would divide by zero in
+  `inv_mass = 1 / mass`);
+- the shape is a **plane** or a **triangle mesh**. Both are static-only
+  (§6.1): a plane has infinite volume, and a mesh need not be closed, so it
+  has no well-defined volume. Use `lobj_mass_props_static()` for them;
+- the shape is `LOBJ_SHAPE_NONE`.
 
 - Primitives use closed-form formulas.
 - Convex hulls / meshes compute mass properties by decomposing into
@@ -332,30 +399,74 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density);
 - Compound shapes combine children with the parallel-axis theorem.
 - **✅ DECIDED:** Inertia tensor is not diagonalized
 - **✅ DECIDED:** For infinite-mass / static objects, `inv_mass = 0` and
-  `inv_inertia = 0`
+  `inv_inertia = 0`, obtained with `lobj_mass_props_static()`
 
 ---
 
 ## 9. Memory management
 
-Fixed-size shapes (sphere, box, capsule) live entirely inside `lobj_shape` — no
-allocation. Variable-size shapes (hulls, meshes, compounds) need heap memory.
-**✅ DECIDED:** This heap memory allocation defaults to malloc/free but
-something that builds on the library can use the `struct lobj_allocator` to set
-a different alloc/free. **✅ DECIDED:** If an object is to be duplicated, it is
-shared via pointer with a refcount and managed by the user.
+Fixed-size shapes (sphere, box, capsule, cylinder, plane) live entirely inside
+`lobj_shape`, with no allocation. Variable-size shapes (hulls, meshes,
+compounds) need heap memory.
+
+### 9.1 Allocator
+
+**✅ DECIDED:** Heap memory is allocated with `malloc`/`free` by default. A
+program that builds on the library can supply its own `lobj_allocator` through
+`lobj_desc` when calling `lobj_init` (§4.2). The allocator is fixed for the
+lifetime of the context (§4.4 rule 5) and must be thread-safe (§4.5).
 
 ```c
-typedef struct {
+typedef struct lobj_allocator {
     void *(*alloc)(size_t size, void *user);
     void  (*free)(void *ptr, void *user);
     void  *user;
 } lobj_allocator;
-
-void lobj_convex_hull_create(lobj *lobj, const lobj_vec3 *points,
-                             size_t count, lobj_shape *out, lobj_result *err);
-void lobj_shape_destroy(lobj *lobj, lobj_shape *s, lobj_result *err);
 ```
+
+### 9.2 Sharing and reference counting
+
+**✅ DECIDED:** Shapes with heap data are shared by pointer, and the
+**library** manages their reference count through `lobj_shape_ref` and
+`lobj_shape_unref`. This is the standard C pattern (GObject's
+`g_object_ref`/`g_object_unref`, cairo, CoreFoundation, FFmpeg's
+`av_buffer_ref`/`av_buffer_unref`).
+
+```c
+/* Create: the new shape starts with refcount 1, owned by the caller. */
+void lobj_convex_hull_create(lobj_ctx *lobj, const lobj_vec3 *points,
+                             size_t count, lobj_shape *out, lobj_result *err);
+
+/* +1. Returns an owned copy that must later be passed to lobj_shape_unref. */
+lobj_shape lobj_shape_ref(lobj_ctx *lobj, const lobj_shape *s);
+
+/* -1. Frees the heap data when the count reaches 0. Sets *s to an empty shape. */
+void       lobj_shape_unref(lobj_ctx *lobj, lobj_shape *s, lobj_result *err);
+```
+
+Rules:
+
+- **The refcount lives in the heap object** (`lobj_convex_hull`, `lobj_mesh`,
+  `lobj_compound`), next to the pointer to its context. `lobj_shape` stays a
+  small value type.
+- **Owned vs. borrowed.** A shape returned by a `*_create` function or by
+  `lobj_shape_ref` is **owned** and must be passed to `lobj_shape_unref`
+  exactly once. A plain struct copy (`lobj_shape b = a;`) is **borrowed**: it
+  may be used while an owner keeps the shape alive, but must never be unref'd.
+  This rules out the double free that would happen if two struct copies were
+  both destroyed.
+- **Fixed-size shapes behave the same way.** For spheres, boxes, capsules,
+  cylinders and planes, `ref` is a plain copy and `unref` does nothing, so
+  callers can treat every shape identically.
+- **Compounds own references to their children.** Creating a compound refs
+  each child; releasing the compound unrefs them.
+- **Thread-safe.** The count is updated atomically (§4.5), so different
+  threads may ref and unref the same shape.
+- **No deep copy.** Shape data is immutable after creation, so two references
+  behave exactly like two copies. A `lobj_shape_clone` can be added later if
+  a use case appears (e.g. building a modified mesh), but nothing depends on it.
+- `lobj_shape_unref` replaces the earlier `lobj_shape_destroy`. Code that never
+  shares shapes simply calls create once and `unref` once.
 
 ---
 
@@ -439,8 +550,10 @@ The plane shape has no phase yet.
 | D11 | Friction model            | Separate static + dynamic                                 | §7   |
 | D12 | Material combining        | No helper for now                                         | §7   |
 | D13 | Inertia storage           | Full 3×3, not diagonalized                                | §8   |
-| D14 | Static objects            | `inv_mass = 0`, `inv_inertia = 0`                         | §8   |
-| D15 | Allocation                | malloc/free default; user allocator via `lobj_init`       | §4, §9 |
-| D16 | Shared shape data         | Shared pointer, refcounted, user-managed                  | §9   |
+| D14 | Static objects            | `inv_mass = 0`, `inv_inertia = 0` via `lobj_mass_props_static()` | §8 |
+| D15 | Allocation                | malloc/free default; user allocator set only at `lobj_init` | §4, §9 |
+| D16 | Shared shape data         | Library-managed refcount: `lobj_shape_ref` / `lobj_shape_unref` | §9.2 |
+| D19 | Context type              | `lobj_ctx`, passed as `lobj_ctx *lobj`                    | §4   |
+| D20 | Threads                   | Contexts and shapes shareable; atomic counters only       | §4.5 |
 | D17 | Build system              | **Open** — suggested: CMake                               | §10  |
 | D18 | Test framework            | **Open** — suggested: single-header (utest.h / greatest)  | §10  |
