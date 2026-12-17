@@ -66,6 +66,12 @@ Other style conventions:
   `lobj_vec3_add`
 - Constants / enum values: `LOBJ_SHAPE_SPHERE`
 - Small math functions are `static inline` in headers
+- Public headers are the API reference: every public type and function has
+  a Doxygen comment (`/** ... */` with `@brief`, `@param`, `@param[out] err`
+  and `@return` where they add information). One-line `/** ... */` comments
+  are enough for trivial functions. Comments in `src/` are plain `/* */`.
+  Files in `docs/` explain conventions and reasoning, and do not repeat the
+  per-function reference (e.g. [math.md](math.md))
 - Functions take inputs by `const` pointer for structs larger than a `vec4`,
   return small values by value
 - No global mutable state
@@ -589,7 +595,8 @@ lib_objects/
 ├── tests/                 unit tests
 ├── examples/
 ├── docs/
-│   └── design.md          (this file)
+│   ├── design.md          (this file)
+│   └── math.md            math conventions and edge cases
 └── CMakeLists.txt
 ```
 

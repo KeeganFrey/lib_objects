@@ -1,6 +1,10 @@
-/* Result codes shared by every lib_objects module (design note §3).
+/**
+ * @file lobj_result.h
+ * @brief Result codes shared by every lib_objects module (design note §3).
+ *
  * Kept in its own header so the math header can use it without pulling in
- * the context API. */
+ * the context API.
+ */
 #ifndef LOBJ_RESULT_H
 #define LOBJ_RESULT_H
 
@@ -8,12 +12,18 @@
 extern "C" {
 #endif
 
-/* Every function that can fail always writes *err, including LOBJ_OK on
- * success. err must not be NULL. */
+/**
+ * @brief Outcome of a function that can fail.
+ *
+ * Every function that can fail takes a `lobj_result *err` and **always**
+ * writes it, including LOBJ_OK on success, so callers never need to
+ * initialize it. `err` must not be NULL.
+ */
 typedef enum {
-    LOBJ_OK = 0,
-    LOBJ_ERR_OUT_OF_MEMORY,
-    LOBJ_ERR_INVALID_ARG
+    LOBJ_OK = 0,            /**< Success. */
+    LOBJ_ERR_OUT_OF_MEMORY, /**< The allocator returned NULL. */
+    LOBJ_ERR_INVALID_ARG    /**< An argument, or a value computed from the
+                                 arguments, was out of range. */
 } lobj_result;
 
 #ifdef __cplusplus

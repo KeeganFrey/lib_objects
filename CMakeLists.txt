@@ -50,6 +50,31 @@ if(MSVC)
     target_compile_options(lib_objects PRIVATE /experimental:c11atomics)
 endif()
 
+# API reference from the Doxygen comments in the public headers. Optional:
+# the target only exists when Doxygen is installed, and is not part of ALL.
+#   cmake --build <dir> --target docs   ->   <dir>/docs/html/index.html
+find_package(Doxygen QUIET)
+if(DOXYGEN_FOUND)
+    set(DOXYGEN_PROJECT_NAME "lib_objects")
+    set(DOXYGEN_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/docs)
+    set(DOXYGEN_GENERATE_LATEX NO)
+    set(DOXYGEN_OPTIMIZE_OUTPUT_FOR_C YES)
+    set(DOXYGEN_EXTRACT_STATIC YES)       # every math function is static inline
+    # Doxygen wants YES/NO; doxygen_add_docs copies values as-is, so ON/OFF
+    # from the option would be invalid.
+    if(LOBJ_WARNINGS_AS_ERRORS)
+        set(DOXYGEN_WARN_AS_ERROR YES)
+    else()
+        set(DOXYGEN_WARN_AS_ERROR NO)
+    endif()
+    set(DOXYGEN_STRIP_FROM_PATH ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    set(DOXYGEN_USE_MDFILE_AS_MAINPAGE ${CMAKE_CURRENT_SOURCE_DIR}/docs/math.md)
+    doxygen_add_docs(docs
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/math.md
+        COMMENT "Generating API documentation")
+endif()
+
 if(LOBJ_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
