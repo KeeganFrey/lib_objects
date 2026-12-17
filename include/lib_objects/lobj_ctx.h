@@ -4,17 +4,11 @@
 
 #include <stddef.h>
 
+#include "lib_objects/lobj_result.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Every function that can fail always writes *err, including LOBJ_OK on
- * success. err must not be NULL. */
-typedef enum {
-    LOBJ_OK = 0,
-    LOBJ_ERR_OUT_OF_MEMORY,
-    LOBJ_ERR_INVALID_ARG
-} lobj_result;
 
 /* User allocator. Both function pointers must be non-NULL. alloc must return
  * memory suitably aligned for any object (like malloc), or NULL on failure.

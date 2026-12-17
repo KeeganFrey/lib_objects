@@ -578,7 +578,10 @@ cheap because children are shared, not copied.
 ```
 lib_objects/
 ├── include/lib_objects/   public headers
-│   ├── lobj_math.h
+│   ├── real.h             shared `real` typedef
+│   ├── lobj_result.h      lobj_result codes (used by math and ctx)
+│   ├── lobj_ctx.h
+│   ├── lobj_math.h        header-only, public
 │   ├── lobj_shape.h
 │   ├── lobj_material.h
 │   └── lobj_mass.h

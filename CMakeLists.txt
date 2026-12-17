@@ -21,6 +21,13 @@ target_include_directories(lib_objects
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# lobj_math.h is header-only and calls sqrt/sin/cos, so anything that
+# includes it needs libm where it is a separate library (Linux, some BSDs).
+find_library(LOBJ_LIBM m)
+if(LOBJ_LIBM)
+    target_link_libraries(lib_objects PUBLIC ${LOBJ_LIBM})
+endif()
+
 # Warning flags for every target in the project (design note §10).
 function(lobj_set_warnings target)
     if(MSVC)
