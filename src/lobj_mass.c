@@ -121,6 +121,14 @@ static lobj_mass_props cylinder_mass(const lobj_cylinder *c, real density,
     return finish(m, lobj_vec3_zero(), &inertia, err);
 }
 
+/* Computed once at creation for density 1 (lobj_hull.c); scales linearly. */
+static lobj_mass_props hull_mass(const lobj_convex_hull *h, real density,
+                                 lobj_result *err)
+{
+    lobj_mat3 inertia = lobj_mat3_scale(&h->unit_inertia, density);
+    return finish(density * h->volume, h->centroid, &inertia, err);
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
@@ -136,6 +144,7 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
     case LOBJ_SHAPE_BOX:    return box_mass(&s->box, density, err);
     case LOBJ_SHAPE_CAPSULE: return capsule_mass(&s->capsule, density, err);
     case LOBJ_SHAPE_CYLINDER: return cylinder_mass(&s->cylinder, density, err);
+    case LOBJ_SHAPE_CONVEX_HULL: return hull_mass(s->hull, density, err);
     default:                return invalid(err); /* none, plane, mesh, ... */
     }
 }

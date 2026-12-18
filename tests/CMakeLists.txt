@@ -10,6 +10,7 @@ lobj_add_test(test_math)
 lobj_add_test(test_shape)
 lobj_add_test(test_mass)
 lobj_add_test(test_material)
+lobj_add_test(test_hull)
 
 # The public headers have extern "C" guards, so check they compile as C++.
 # Skipped (with a message) when no C++ compiler is available.

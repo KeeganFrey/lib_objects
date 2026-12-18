@@ -13,6 +13,9 @@
 #include "lib_objects/lobj_math.h"
 #include "lib_objects/lobj_result.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,7 +38,7 @@ typedef enum {
     LOBJ_SHAPE_CAPSULE,     /**< lobj_shape::capsule. */
     LOBJ_SHAPE_CYLINDER,    /**< lobj_shape::cylinder. */
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
-    LOBJ_SHAPE_CONVEX_HULL, /**< Reserved for the convex hull shape. */
+    LOBJ_SHAPE_CONVEX_HULL, /**< lobj_shape::hull. */
     LOBJ_SHAPE_MESH,        /**< Reserved for the triangle mesh shape. */
     LOBJ_SHAPE_COMPOUND,    /**< Reserved for the compound shape. */
     LOBJ_SHAPE_COUNT        /**< Number of shape types; not a shape. */
@@ -70,6 +73,15 @@ typedef struct {
 } lobj_cylinder;
 
 /**
+ * @brief Convex hull of a point set (opaque, heap-owned, refcounted).
+ *
+ * Created with lobj_convex_hull_create() and read through the
+ * lobj_convex_hull_* accessors. Immutable after creation, so it may be read
+ * from any number of threads at once (§4.5).
+ */
+typedef struct lobj_convex_hull lobj_convex_hull;
+
+/**
  * @brief A shape: a type tag and the matching data.
  *
  * Zero-initializing gives LOBJ_SHAPE_NONE. Copying the struct makes a
@@ -82,6 +94,7 @@ typedef struct {
         lobj_box    box;    /**< Valid when type is LOBJ_SHAPE_BOX. */
         lobj_capsule capsule; /**< Valid when type is LOBJ_SHAPE_CAPSULE. */
         lobj_cylinder cylinder; /**< Valid when type is LOBJ_SHAPE_CYLINDER. */
+        lobj_convex_hull *hull; /**< Valid when type is LOBJ_SHAPE_CONVEX_HULL. */
     };
 } lobj_shape;
 
@@ -141,6 +154,49 @@ static inline lobj_shape lobj_shape_cylinder(real radius, real half_height)
     s.cylinder.half_height = half_height;
     return s;
 }
+
+/** @} */
+
+/* ------------------------------------------------------------------------ */
+/** @name Convex hulls (§9.2)
+ *  @{ */
+
+/**
+ * @brief Builds the convex hull of a point set (Quickhull).
+ *
+ * The hull keeps only the input points that are its corners; points inside
+ * it, or within a small tolerance of one of its faces, are dropped. Its
+ * surface is stored as triangles, so a flat face of the hull (such as a
+ * side of a cube) is split into several triangles. The new shape starts
+ * with a reference count of 1, owned by the caller.
+ *
+ * Volume, center of mass and inertia are computed once here, by splitting
+ * the hull into tetrahedra.
+ *
+ * @param lobj     Context; its allocator is used for the hull and for
+ *                 temporary memory.
+ * @param points   Array of count points; may be NULL only if count is 0.
+ * @param count    Number of points; duplicates are allowed.
+ * @param[out] out The new shape. Set to LOBJ_SHAPE_NONE on failure.
+ * @param[out] err Always written. Must not be NULL.
+ *                 - LOBJ_OK on success.
+ *                 - LOBJ_ERR_INVALID_ARG for fewer than 4 points, more than
+ *                   INT32_MAX points, a non-finite coordinate, or points
+ *                   that are all (nearly) coincident, collinear or coplanar.
+ *                 - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
+ */
+void lobj_convex_hull_create(lobj_ctx *lobj, const lobj_vec3 *points,
+                             size_t count, lobj_shape *out, lobj_result *err);
+
+/** Number of hull vertices (corners). */
+size_t           lobj_convex_hull_vertex_count(const lobj_convex_hull *h);
+/** The hull vertices; lobj_convex_hull_vertex_count() of them. */
+const lobj_vec3 *lobj_convex_hull_vertices(const lobj_convex_hull *h);
+/** Number of triangles on the hull surface. */
+size_t           lobj_convex_hull_triangle_count(const lobj_convex_hull *h);
+/** Vertex indices, three per triangle, counter-clockwise seen from outside
+ *  (so the right-hand normal points out). */
+const uint32_t  *lobj_convex_hull_indices(const lobj_convex_hull *h);
 
 /** @} */
 

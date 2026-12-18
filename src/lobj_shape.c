@@ -4,6 +4,31 @@
 
 #include <assert.h>
 
+/* ---- point sets (hulls, meshes) ----------------------------------------- */
+
+lobj_vec3 lobj__points_support(const lobj_vec3 *points, size_t count, lobj_vec3 dir)
+{
+    size_t best = 0;
+    real best_d = lobj_vec3_dot(points[0], dir);
+    for (size_t i = 1; i < count; i++) {
+        real d = lobj_vec3_dot(points[i], dir);
+        if (d > best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    return points[best];
+}
+
+lobj_aabb lobj__points_world_aabb(const lobj_vec3 *points, size_t count,
+                                  const lobj_transform *t)
+{
+    lobj_aabb b = lobj_aabb_empty();
+    for (size_t i = 0; i < count; i++)
+        b = lobj_aabb_expand_point(&b, lobj_transform_point(t, points[i]));
+    return b;
+}
+
 /* ---- sphere ------------------------------------------------------------- */
 
 static lobj_aabb sphere_local_aabb(const lobj_sphere *sp)
@@ -117,6 +142,7 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
     case LOBJ_SHAPE_BOX:    return box_local_aabb(&s->box);
     case LOBJ_SHAPE_CAPSULE: return capsule_local_aabb(&s->capsule);
     case LOBJ_SHAPE_CYLINDER: return cylinder_local_aabb(&s->cylinder);
+    case LOBJ_SHAPE_CONVEX_HULL: return s->hull->aabb;
     default:                return lobj_aabb_empty();
     }
 }
@@ -136,6 +162,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
         return capsule_world_aabb(&s->capsule, t);
     case LOBJ_SHAPE_CYLINDER:
         return cylinder_world_aabb(&s->cylinder, t);
+    case LOBJ_SHAPE_CONVEX_HULL:
+        return lobj__points_world_aabb(s->hull->vertices, s->hull->vertex_count, t);
     default:
         return lobj_aabb_empty();
     }
@@ -160,6 +188,8 @@ real lobj_shape_volume(const lobj_shape *s)
         real r = s->cylinder.radius, h = s->cylinder.half_height;
         return LOBJ_PI * r * r * 2 * h;
     }
+    case LOBJ_SHAPE_CONVEX_HULL:
+        return s->hull->volume;
     default:
         return 0;
     }
@@ -172,22 +202,57 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
     case LOBJ_SHAPE_BOX:    return box_support(&s->box, dir);
     case LOBJ_SHAPE_CAPSULE: return capsule_support(&s->capsule, dir);
     case LOBJ_SHAPE_CYLINDER: return cylinder_support(&s->cylinder, dir);
+    case LOBJ_SHAPE_CONVEX_HULL:
+        return lobj__points_support(s->hull->vertices, s->hull->vertex_count, dir);
     default:                return lobj_vec3_zero();
     }
 }
 
 /* ---- reference counting ------------------------------------------------- */
 
+lobj__object *lobj__shape_object(const lobj_shape *s)
+{
+    switch (s->type) {
+    case LOBJ_SHAPE_CONVEX_HULL: return &s->hull->base;
+    default:                     return NULL;
+    }
+}
+
+static void destroy(lobj_shape *s)
+{
+    switch (s->type) {
+    case LOBJ_SHAPE_CONVEX_HULL: lobj__hull_destroy(s->hull); break;
+    default:                     break;
+    }
+}
+
 lobj_shape lobj_shape_ref(lobj_ctx *lobj, const lobj_shape *s)
 {
-    (void)lobj; /* fixed-size shapes have no context */
+    lobj__object *o = lobj__shape_object(s);
+    if (o) {
+        assert(o->lobj == lobj); /* §4.4 rule 2 */
+        /* Relaxed is enough: the caller already holds a reference, so the
+         * object cannot be freed concurrently. */
+        atomic_fetch_add_explicit(&o->refcount, 1, memory_order_relaxed);
+    }
+    (void)lobj;
     return *s;
 }
 
 void lobj_shape_unref(lobj_ctx *lobj, lobj_shape *s, lobj_result *err)
 {
     assert(err != NULL);
-    (void)lobj;
+    lobj__object *o = lobj__shape_object(s);
+    if (o) {
+        if (o->lobj != lobj) {
+            *err = LOBJ_ERR_INVALID_ARG; /* would free with the wrong allocator */
+            return;
+        }
+        /* acq_rel: the thread that frees must see every other thread's
+         * last use of the object. */
+        if (atomic_fetch_sub_explicit(&o->refcount, 1, memory_order_acq_rel) == 1)
+            destroy(s);
+    }
     *s = lobj_shape_none();
     *err = LOBJ_OK;
 }
