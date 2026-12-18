@@ -1,11 +1,15 @@
 /* Convex hull construction (Quickhull) and its mass properties
  * (design note §8, §9.2).
  *
- * The hull is built in double precision from the input points, with a
- * distance tolerance scaled to the precision of `real`: a point less than
- * `eps` in front of a face counts as on it. That keeps nearly-coplanar
- * points (such as float-rounded points of one flat face) from producing
- * sliver triangles. The stored vertices are the original input points. */
+ * Whether a point is in front of a face is decided with an exact
+ * orientation test (below), not a distance tolerance. A tolerance lets
+ * nearly coplanar faces meet at slightly reflex edges, and on large flat
+ * regions those can turn a later triangle inside out; with exact signs the
+ * hull under construction is always exactly convex, so that cannot happen.
+ * Distances in double are still used to pick the furthest point, which
+ * only affects the order of work, and a tolerance is used once, to reject
+ * input that is nearly coincident, collinear or coplanar. The stored
+ * vertices are the original input points. */
 #include "lobj_internal.h"
 
 #include <assert.h>
@@ -27,6 +31,173 @@ static dvec dcross(dvec a, dvec b)
 }
 static double dlen(dvec a) { return sqrt(ddot(a, a)); }
 
+/* ---- exact orientation test ----------------------------------------------
+ *
+ * Expansion arithmetic after Shewchuk, "Adaptive Precision Floating-Point
+ * Arithmetic and Fast Robust Geometric Predicates" (1997): a number is held
+ * exactly as a sum of doubles of increasing magnitude that do not overlap,
+ * and its sign is the sign of the largest one. A fast floating-point
+ * filter answers almost every call; the exact path runs only when the
+ * filter cannot be sure, i.e. for (nearly) coplanar points. Relies on IEEE
+ * double arithmetic without extended precision or contraction (the
+ * default for C17 on the supported compilers) and on a correctly rounded
+ * fma(), which C99 requires. */
+
+static void two_sum(double a, double b, double *x, double *y)
+{
+    *x = a + b;
+    double bv = *x - a, av = *x - bv;
+    *y = (a - av) + (b - bv);
+}
+
+static void fast_two_sum(double a, double b, double *x, double *y) /* |a| >= |b| */
+{
+    *x = a + b;
+    *y = b - (*x - a);
+}
+
+static void two_diff(double a, double b, double *x, double *y)
+{
+    *x = a - b;
+    double bv = a - *x, av = *x + bv;
+    *y = (a - av) + (bv - b);
+}
+
+static void two_product(double a, double b, double *x, double *y)
+{
+    *x = a * b;
+    *y = fma(a, b, -*x);
+}
+
+/* h = e + b. h has room for n + 1 terms. Returns the length of h. */
+static int grow_expansion(const double *e, int n, double b, double *h)
+{
+    double q = b, hh;
+    int hn = 0;
+    for (int i = 0; i < n; i++) {
+        two_sum(q, e[i], &q, &hh);
+        if (hh != 0)
+            h[hn++] = hh;
+    }
+    if (q != 0 || hn == 0)
+        h[hn++] = q;
+    return hn;
+}
+
+/* h = e + f, using tmp (room for ne + nf terms) as scratch. */
+static int expansion_sum(const double *e, int ne, const double *f, int nf, double *h,
+                         double *tmp)
+{
+    int n = ne;
+    for (int i = 0; i < ne; i++)
+        h[i] = e[i];
+    for (int j = 0; j < nf; j++) {
+        n = grow_expansion(h, n, f[j], tmp);
+        for (int i = 0; i < n; i++)
+            h[i] = tmp[i];
+    }
+    return n;
+}
+
+/* h = e * b. h has room for 2n terms. */
+static int scale_expansion(const double *e, int n, double b, double *h)
+{
+    double q, hh, t1, t0, sum;
+    int hn = 0;
+    two_product(e[0], b, &q, &hh);
+    if (hh != 0)
+        h[hn++] = hh;
+    for (int i = 1; i < n; i++) {
+        two_product(e[i], b, &t1, &t0);
+        two_sum(q, t0, &sum, &hh);
+        if (hh != 0)
+            h[hn++] = hh;
+        fast_two_sum(t1, sum, &q, &hh);
+        if (hh != 0)
+            h[hn++] = hh;
+    }
+    if (q != 0 || hn == 0)
+        h[hn++] = q;
+    return hn;
+}
+
+/* h = e * f. h has room for 2 ne nf terms. */
+static int expansion_product(const double *e, int ne, const double *f, int nf, double *h)
+{
+    double part[64], sum[256], tmp[256];
+    int n = 0;
+    for (int j = 0; j < nf; j++) {
+        int np = scale_expansion(e, ne, f[j], part);
+        n = expansion_sum(h, n, part, np, sum, tmp);
+        for (int i = 0; i < n; i++)
+            h[i] = sum[i];
+    }
+    return n;
+}
+
+static int expansion_sign(const double *e, int n)
+{
+    return e[n - 1] > 0 ? 1 : (e[n - 1] < 0 ? -1 : 0);
+}
+
+/* (x1 y2 - x2 y1) exactly, for 2-term expansions. Result: up to 16 terms. */
+static int cross_term(const double *x1, const double *y2, const double *x2,
+                      const double *y1, double *h)
+{
+    double p[8], m[8], tmp[16];
+    int np = expansion_product(x1, 2, y2, 2, p);
+    int nm = expansion_product(x2, 2, y1, 2, m);
+    for (int i = 0; i < nm; i++)
+        m[i] = -m[i];
+    return expansion_sum(p, np, m, nm, h, tmp);
+}
+
+/* Sign of dot(cross(b - a, c - a), p - a): +1 if p is in front of the
+ * triangle (a, b, c) seen counter-clockwise, -1 if behind, 0 if coplanar.
+ * Exact for any finite input whose products do not overflow. */
+static int orient(dvec a, dvec b, dvec c, dvec p)
+{
+    /* Shewchuk's orient3d with d = p, negated. */
+    double adx = a.x - p.x, ady = a.y - p.y, adz = a.z - p.z;
+    double bdx = b.x - p.x, bdy = b.y - p.y, bdz = b.z - p.z;
+    double cdx = c.x - p.x, cdy = c.y - p.y, cdz = c.z - p.z;
+    double bc = bdx * cdy - cdx * bdy;
+    double ca = cdx * ady - adx * cdy;
+    double ab = adx * bdy - bdx * ady;
+    double det = adz * bc + bdz * ca + cdz * ab;
+    double perm = (fabs(bdx * cdy) + fabs(cdx * bdy)) * fabs(adz) +
+                  (fabs(cdx * ady) + fabs(adx * cdy)) * fabs(bdz) +
+                  (fabs(adx * bdy) + fabs(bdx * ady)) * fabs(cdz);
+    const double e = DBL_EPSILON / 2;
+    if (fabs(det) > (7 + 56 * e) * e * perm)
+        return det < 0 ? 1 : -1;
+
+    /* Exact: each difference is a 2-term expansion. */
+    double d[9][2];
+    two_diff(a.x, p.x, &d[0][1], &d[0][0]);
+    two_diff(a.y, p.y, &d[1][1], &d[1][0]);
+    two_diff(a.z, p.z, &d[2][1], &d[2][0]);
+    two_diff(b.x, p.x, &d[3][1], &d[3][0]);
+    two_diff(b.y, p.y, &d[4][1], &d[4][0]);
+    two_diff(b.z, p.z, &d[5][1], &d[5][0]);
+    two_diff(c.x, p.x, &d[6][1], &d[6][0]);
+    two_diff(c.y, p.y, &d[7][1], &d[7][0]);
+    two_diff(c.z, p.z, &d[8][1], &d[8][0]);
+    const double *ax = d[0], *ay = d[1], *az = d[2], *bx = d[3], *by = d[4],
+                 *bz = d[5], *cx = d[6], *cy = d[7], *cz = d[8];
+
+    double t[16], s1[64], s2[64], s3[64], u[128], w[192], tmp[192];
+    int nt = cross_term(bx, cy, cx, by, t);
+    int n1 = expansion_product(t, nt, az, 2, s1);
+    nt = cross_term(cx, ay, ax, cy, t);
+    int n2 = expansion_product(t, nt, bz, 2, s2);
+    nt = cross_term(ax, by, bx, ay, t);
+    int n3 = expansion_product(t, nt, cz, 2, s3);
+    int nu = expansion_sum(s1, n1, s2, n2, u, tmp);
+    int nw = expansion_sum(u, nu, s3, n3, w, tmp);
+    return -expansion_sign(w, nw);
+}
+
 /* A triangle of the hull under construction. Edge i runs from v[i] to
  * v[(i + 1) % 3], and adj[i] is the face on the other side of it. */
 typedef struct {
@@ -47,7 +218,7 @@ typedef struct {
     const lobj_vec3 *in;
     dvec      *p;        /* count points in double */
     size_t     count;
-    double     eps;
+    double     eps;      /* degeneracy tolerance for the first simplex */
 
     int32_t   *next;     /* outside-set links, per point */
     int32_t   *start;    /* new face by its horizon start vertex, or -1 */
@@ -64,9 +235,16 @@ typedef struct {
     size_t     ncreated, cap_created;
 } qh;
 
+/* Approximate signed distance; used only to rank outside points. */
 static double plane_dist(const hface *f, dvec p)
 {
     return ddot(f->n, p) - f->d;
+}
+
+/* Exactly: is point i strictly in front of face f? */
+static bool in_front(const qh *q, const hface *f, dvec p)
+{
+    return orient(q->p[f->v[0]], q->p[f->v[1]], q->p[f->v[2]], p) > 0;
 }
 
 /* Appends face (a, b, c) with its plane. Returns its index, -1 if out of
@@ -99,13 +277,14 @@ static int32_t add_face(qh *q, uint32_t a, uint32_t b, uint32_t c, lobj_result *
 }
 
 /* Adds point i to the outside set of the first face in faces[] that it is
- * more than eps in front of. Points in front of none are inside: dropped. */
+ * strictly in front of. Points in front of none are inside the hull or on
+ * its surface: dropped. */
 static void assign_point(qh *q, int32_t i, const int32_t *faces, size_t nf)
 {
     for (size_t k = 0; k < nf; k++) {
         hface *f = &q->faces[faces[k]];
-        double dist = plane_dist(f, q->p[i]);
-        if (dist > q->eps) {
+        if (in_front(q, f, q->p[i])) {
+            double dist = plane_dist(f, q->p[i]);
             q->next[i] = f->outside;
             f->outside = i;
             if (f->furthest < 0 || dist > f->furthest_d) {
@@ -230,7 +409,7 @@ static lobj_result add_point(qh *q, int32_t fi, uint32_t stamp)
             hface *gf = &q->faces[g];
             if (gf->stamp != stamp) {
                 gf->stamp = stamp;
-                gf->visible = plane_dist(gf, p) > q->eps;
+                gf->visible = in_front(q, gf, p);
                 if (gf->visible) {
                     if (!lobj__reserve(q->lobj, (void **)&q->stack, &q->cap_stack,
                                        nstack + 1, sizeof *q->stack))
@@ -429,24 +608,34 @@ static lobj_result quickhull(lobj_ctx *lobj, const lobj_vec3 *points, size_t cou
     if (!q.p || !q.next || !q.start)
         goto done;
 
-    double scale = 0, mx = 0, my = 0, mz = 0;
+    /* Work on the points scaled by a power of two so the largest coordinate
+     * is in [0.5, 1). That is exact, so it changes no orientation, and it
+     * keeps squared lengths and the triple products of the orientation
+     * test in range at any input scale (with `real` = double, 1e100 to the
+     * fourth power would overflow). The stored vertices are the originals. */
+    double mx = 0, my = 0, mz = 0;
     for (size_t i = 0; i < count; i++) {
-        q.p[i] = dv(points[i]);
-        q.next[i] = -1;
-        q.start[i] = -1;
-        mx = fmax(mx, fabs(q.p[i].x));
-        my = fmax(my, fabs(q.p[i].y));
-        mz = fmax(mz, fabs(q.p[i].z));
+        mx = fmax(mx, fabs((double)points[i].x));
+        my = fmax(my, fabs((double)points[i].y));
+        mz = fmax(mz, fabs((double)points[i].z));
     }
-    /* Tolerance for "on the plane": a few units of rounding in `real` at
-     * the scale of the input. */
-    double real_eps = sizeof(real) == sizeof(float) ? FLT_EPSILON : DBL_EPSILON;
-    scale = mx + my + mz;
-    q.eps = 4 * real_eps * scale;
-    if (!(scale > 0) || !isfinite(scale)) {
-        err = LOBJ_ERR_INVALID_ARG;
+    double m = fmax(mx, fmax(my, mz));
+    if (!(m > 0)) {
+        err = LOBJ_ERR_INVALID_ARG; /* every point is the origin */
         goto done;
     }
+    int e;
+    frexp(m, &e);
+    double inv = ldexp(1.0, -e);
+    for (size_t i = 0; i < count; i++) {
+        q.p[i] = dscale(dv(points[i]), inv);
+        q.next[i] = -1;
+        q.start[i] = -1;
+    }
+    /* Tolerance for rejecting nearly degenerate input in initial_simplex: a
+     * few units of rounding in `real` at the (scaled) size of the input. */
+    double real_eps = sizeof(real) == sizeof(float) ? FLT_EPSILON : DBL_EPSILON;
+    q.eps = 4 * real_eps * (mx + my + mz) * inv;
 
     err = initial_simplex(&q);
     if (err != LOBJ_OK)

@@ -7,6 +7,8 @@
 #include "test_check.h"
 #include "test_util.h"
 
+#include <math.h>
+
 /* Deterministic pseudo-random numbers in [-1, 1]. */
 static unsigned long rng_state = 12345;
 static real rnd(void)
@@ -26,8 +28,11 @@ static const lobj_vec3 cube[8] = {
     { -1, -1, 1 },  { 1, -1, 1 },  { -1, 1, 1 },  { 1, 1, 1 },
 };
 
-/* Every point is on or behind every face plane of the hull, every face has
- * a non-zero area, and the surface is closed: V - E + F = 2. */
+/* Every face has a non-zero area and faces outward (the vertex centroid
+ * is behind it), every point is on or behind every face plane, and the
+ * surface is closed: V - E + F = 2. Computed in double, so that the normal
+ * of a thin sliver triangle is not just rounding noise; the tolerance is
+ * relative to the size of the input. */
 static int hull_is_valid(const lobj_convex_hull *h, const lobj_vec3 *pts, size_t n)
 {
     const lobj_vec3 *v = lobj_convex_hull_vertices(h);
@@ -36,17 +41,36 @@ static int hull_is_valid(const lobj_convex_hull *h, const lobj_vec3 *pts, size_t
     size_t nt = lobj_convex_hull_triangle_count(h);
     if ((long)nv - (long)(3 * nt / 2) + (long)nt != 2)
         return 0;
+    double scale = 0, cen[3] = { 0, 0, 0 };
+    for (size_t i = 0; i < n; i++) {
+        double m = fabs(pts[i].x) + fabs(pts[i].y) + fabs(pts[i].z);
+        scale = m > scale ? m : scale;
+    }
+    for (size_t i = 0; i < nv; i++) {
+        cen[0] += v[i].x / (double)nv;
+        cen[1] += v[i].y / (double)nv;
+        cen[2] += v[i].z / (double)nv;
+    }
+    double tol = 1e-5 * scale;
     for (size_t t = 0; t < nt; t++) {
         if (idx[3 * t] >= nv || idx[3 * t + 1] >= nv || idx[3 * t + 2] >= nv)
             return 0;
-        lobj_vec3 a = v[idx[3 * t]], b = v[idx[3 * t + 1]], c = v[idx[3 * t + 2]];
-        lobj_vec3 nrm = lobj_vec3_cross(lobj_vec3_sub(b, a), lobj_vec3_sub(c, a));
-        real len = lobj_vec3_length(nrm);
+        lobj_vec3 fa = v[idx[3 * t]], fb = v[idx[3 * t + 1]], fc = v[idx[3 * t + 2]];
+        double a[3] = { fa.x, fa.y, fa.z };
+        double u[3] = { fb.x - a[0], fb.y - a[1], fb.z - a[2] };
+        double w[3] = { fc.x - a[0], fc.y - a[1], fc.z - a[2] };
+        double nn[3] = { u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                         u[0] * w[1] - u[1] * w[0] };
+        double len = sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
         if (!(len > 0))
             return 0;
-        nrm = lobj_vec3_scale(nrm, 1 / len);
+        for (int k = 0; k < 3; k++)
+            nn[k] /= len;
+        if (nn[0] * (cen[0] - a[0]) + nn[1] * (cen[1] - a[1]) + nn[2] * (cen[2] - a[2]) > tol)
+            return 0; /* inside out */
         for (size_t i = 0; i < n; i++)
-            if (lobj_vec3_dot(nrm, lobj_vec3_sub(pts[i], a)) > (real)1e-4)
+            if (nn[0] * (pts[i].x - a[0]) + nn[1] * (pts[i].y - a[1]) +
+                    nn[2] * (pts[i].z - a[2]) > tol)
                 return 0;
     }
     return 1;
@@ -280,6 +304,40 @@ static void degenerate_stress(void)
     CHECK(bad == 0);
 }
 
+static void jittered_flat_faces(void)
+{
+    /* Random points on the faces of a cube, each moved off its face by
+     * up to about one float ulp, at scales from 1e-4 to 1e4. With a
+     * distance tolerance instead of exact orientation tests, about 70% of
+     * these hulls came out with inside-out triangles and 3% failed. */
+    static lobj_vec3 pts[6 * 300];
+    int bad = 0;
+    for (int trial = 0; trial < 36; trial++) {
+        real jit = (real)pow(10.0, -8 + trial % 4);
+        real sc = (real)pow(10.0, (trial % 9) - 4);
+        size_t n = 0;
+        for (int f = 0; f < 6; f++)
+            for (int i = 0; i < 300; i++) {
+                real c[3];
+                int ax = f / 2;
+                c[ax] = (f % 2 ? 1 : -1) + jit * rnd();
+                c[(ax + 1) % 3] = rnd();
+                c[(ax + 2) % 3] = rnd();
+                pts[n++] = V3(c[0] * sc, c[1] * sc, c[2] * sc);
+            }
+        lobj_ctx *lobj = ctx();
+        lobj_shape s;
+        lobj_result err;
+        lobj_convex_hull_create(lobj, pts, n, &s, &err);
+        if (err != LOBJ_OK || !hull_is_valid(s.hull, pts, n))
+            bad++;
+        if (err == LOBJ_OK)
+            lobj_shape_unref(lobj, &s, &err);
+        lobj_shutdown(lobj);
+    }
+    CHECK(bad == 0);
+}
+
 static int rejected(const lobj_vec3 *pts, size_t n)
 {
     lobj_ctx *lobj = ctx();
@@ -324,8 +382,10 @@ static void tiny_and_huge_hulls(void)
     lobj_result err;
     lobj_ctx *lobj = ctx();
 
+    real tiny = REAL_IS_FLOAT ? (real)1e-15 : (real)1e-110;
+    real huge = REAL_IS_FLOAT ? (real)1e15 : (real)1e110;
     for (int i = 0; i < 8; i++)
-        pts[i] = lobj_vec3_scale(cube[i], (real)1e-15);
+        pts[i] = lobj_vec3_scale(cube[i], tiny);
     lobj_shape s;
     lobj_convex_hull_create(lobj, pts, 8, &s, &err);
     CHECK(err == LOBJ_OK);
@@ -334,7 +394,7 @@ static void tiny_and_huge_hulls(void)
     lobj_shape_unref(lobj, &s, &err);
 
     for (int i = 0; i < 8; i++)
-        pts[i] = lobj_vec3_scale(cube[i], (real)1e15);
+        pts[i] = lobj_vec3_scale(cube[i], huge);
     lobj_convex_hull_create(lobj, pts, 8, &s, &err);
     CHECK(err == LOBJ_OK);
     mp = lobj_mass_props_from_shape(&s, 1, &err);
@@ -423,6 +483,7 @@ int main(void)
     RUN(box_cloud);
     RUN(flat_faces_with_many_points);
     RUN(degenerate_stress);
+    RUN(jittered_flat_faces);
     RUN(invalid_input);
     RUN(tiny_and_huge_hulls);
     RUN(refcount_and_allocator);

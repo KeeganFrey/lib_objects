@@ -185,7 +185,9 @@ static inline lobj_shape lobj_shape_cylinder(real radius, real half_height)
  * @brief Builds the convex hull of a point set (Quickhull).
  *
  * The hull keeps only the input points that are its corners; points inside
- * it, or within a small tolerance of one of its faces, are dropped. Its
+ * it or exactly on its surface are dropped. Whether a point is in front of
+ * a face is decided exactly, so the result is convex even for nearly
+ * coplanar input, which can give thin sliver triangles. Its
  * surface is stored as triangles, so a flat face of the hull (such as a
  * side of a cube) is split into several triangles. The new shape starts
  * with a reference count of 1, owned by the caller.
