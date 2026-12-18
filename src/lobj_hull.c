@@ -355,11 +355,16 @@ static void hull_mass(lobj_convex_hull *h)
         double col[3];
         for (int i = 0; i < 3; i++)
             col[i] = (i == j ? tr : 0) - c[i][j];
-        inertia.c[j] = lobj_vec3_make((real)col[0], (real)col[1], (real)col[2]);
+        inertia.c[j] = lobj_vec3_make(lobj__real_from_double(col[0]),
+                                      lobj__real_from_double(col[1]),
+                                      lobj__real_from_double(col[2]));
     }
-    h->volume = (real)vol;
-    h->centroid = lobj_vec3_make((real)(ref.x + com.x), (real)(ref.y + com.y),
-                                 (real)(ref.z + com.z));
+    /* A huge hull can exceed float range: store infinity, which the mass
+     * check then rejects, instead of an undefined cast. */
+    h->volume = lobj__real_from_double(vol);
+    h->centroid = lobj_vec3_make(lobj__real_from_double(ref.x + com.x),
+                                 lobj__real_from_double(ref.y + com.y),
+                                 lobj__real_from_double(ref.z + com.z));
     h->unit_inertia = inertia;
 }
 

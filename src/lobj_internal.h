@@ -6,6 +6,8 @@
 #include "lib_objects/lobj_ctx.h"
 #include "lib_objects/lobj_shape.h"
 
+#include <float.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
@@ -66,6 +68,19 @@ static inline bool lobj__reserve(lobj_ctx *lobj, void **ptr, size_t *cap,
     *ptr = p;
     *cap = new_cap;
     return true;
+}
+
+/* d converted to `real`, or +/-infinity if it is beyond the range of
+ * `real`. A plain cast of an out-of-range double to float is undefined
+ * behavior (C17 6.3.1.5). NaN stays NaN. */
+static inline real lobj__real_from_double(double d)
+{
+    const double max = sizeof(real) == sizeof(float) ? (double)FLT_MAX : DBL_MAX;
+    if (d > max)
+        return (real)INFINITY;
+    if (d < -max)
+        return -(real)INFINITY;
+    return (real)d;
 }
 
 /* Call when a heap object (hull, mesh, compound) is created / finally freed. */
