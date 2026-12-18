@@ -73,11 +73,42 @@ static void sphere_invalid(void)
     CHECK(rejects(lobj_shape_sphere(1), FLT_MAX));
 }
 
+/* ---- box ---------------------------------------------------------------- */
+
+static void box_mass(void)
+{
+    lobj_shape s = lobj_shape_box(V3(1, 2, 3));
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, 2, &err);
+    CHECK(err == LOBJ_OK);
+    real m = 2 * 48;
+    CHECK(NEAR(mp.mass, m));
+    CHECK(VNEAR(mp.center_of_mass, V3(0, 0, 0)));
+    /* m/12 * (b^2 + c^2) with full sizes 2, 4, 6. */
+    CHECK(diag_near(&mp.inertia, m / 12 * (16 + 36), m / 12 * (4 + 36),
+                    m / 12 * (4 + 16)));
+    CHECK(is_inverse(&mp.inertia, &mp.inv_inertia));
+}
+
+static void box_invalid(void)
+{
+    CHECK(rejects(lobj_shape_box(V3(0, 1, 1)), 1));
+    CHECK(rejects(lobj_shape_box(V3(1, -1, 1)), 1));
+    /* Two negative half-extents would give a positive volume (§8). */
+    CHECK(rejects(lobj_shape_box(V3(-1, -1, 1)), 1));
+    CHECK(rejects(lobj_shape_box(V3(1, 1, NAN)), 1));
+    CHECK(rejects(lobj_shape_box(V3(INFINITY, 1, 1)), 1));
+    CHECK(rejects(lobj_shape_box(V3(1e-20, 1e-20, 1e-20)), 1));
+    CHECK(rejects(lobj_shape_box(V3(1e20, 1e20, 1e20)), 1));
+}
+
 int main(void)
 {
     RUN(static_props);
     RUN(density_checks);
     RUN(sphere_mass);
     RUN(sphere_invalid);
+    RUN(box_mass);
+    RUN(box_invalid);
     return TEST_EXIT_CODE();
 }

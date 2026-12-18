@@ -31,7 +31,7 @@ extern "C" {
 typedef enum {
     LOBJ_SHAPE_NONE = 0,    /**< Empty; a zero-initialized lobj_shape. */
     LOBJ_SHAPE_SPHERE,      /**< lobj_shape::sphere. */
-    LOBJ_SHAPE_BOX,         /**< Reserved for the box shape. */
+    LOBJ_SHAPE_BOX,         /**< lobj_shape::box. */
     LOBJ_SHAPE_CAPSULE,     /**< Reserved for the capsule shape. */
     LOBJ_SHAPE_CYLINDER,    /**< Reserved for the cylinder shape. */
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
@@ -46,6 +46,11 @@ typedef struct {
     real radius; /**< Radius in meters; must be > 0. */
 } lobj_sphere;
 
+/** Axis-aligned box centered on the origin. */
+typedef struct {
+    lobj_vec3 half_extents; /**< Half the size along x, y, z; each > 0. */
+} lobj_box;
+
 /**
  * @brief A shape: a type tag and the matching data.
  *
@@ -56,6 +61,7 @@ typedef struct {
     lobj_shape_type type; /**< Which union member is valid. */
     union {
         lobj_sphere sphere; /**< Valid when type is LOBJ_SHAPE_SPHERE. */
+        lobj_box    box;    /**< Valid when type is LOBJ_SHAPE_BOX. */
     };
 } lobj_shape;
 
@@ -84,6 +90,15 @@ static inline lobj_shape lobj_shape_sphere(real radius)
     lobj_shape s = lobj_shape_none();
     s.type = LOBJ_SHAPE_SPHERE;
     s.sphere.radius = radius;
+    return s;
+}
+
+/** Box with the given half-extents, centered on the origin. */
+static inline lobj_shape lobj_shape_box(lobj_vec3 half_extents)
+{
+    lobj_shape s = lobj_shape_none();
+    s.type = LOBJ_SHAPE_BOX;
+    s.box.half_extents = half_extents;
     return s;
 }
 

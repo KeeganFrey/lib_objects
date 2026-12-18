@@ -69,6 +69,19 @@ static lobj_mass_props sphere_mass(const lobj_sphere *sp, real density,
     return finish(m, lobj_vec3_zero(), &inertia, err);
 }
 
+static lobj_mass_props box_mass(const lobj_box *b, real density, lobj_result *err)
+{
+    lobj_vec3 h = b->half_extents;
+    if (!positive(h.x) || !positive(h.y) || !positive(h.z))
+        return invalid(err);
+    real m = density * 8 * h.x * h.y * h.z;
+    /* m/12 * (size_a^2 + size_b^2) with size = 2 * half-extent. */
+    real xx = h.x * h.x, yy = h.y * h.y, zz = h.z * h.z;
+    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(
+        m / 3 * (yy + zz), m / 3 * (xx + zz), m / 3 * (xx + yy)));
+    return finish(m, lobj_vec3_zero(), &inertia, err);
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
@@ -81,6 +94,7 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
 
     switch (s->type) {
     case LOBJ_SHAPE_SPHERE: return sphere_mass(&s->sphere, density, err);
+    case LOBJ_SHAPE_BOX:    return box_mass(&s->box, density, err);
     default:                return invalid(err); /* none, plane, mesh, ... */
     }
 }

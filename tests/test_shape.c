@@ -58,6 +58,37 @@ static void sphere_world_aabb(void)
     CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(0, 1, 2), V3(2, 3, 4)));
 }
 
+/* ---- box ---------------------------------------------------------------- */
+
+static void box_queries(void)
+{
+    lobj_shape s = lobj_shape_box(V3(1, 2, 3));
+    CHECK(s.type == LOBJ_SHAPE_BOX);
+    CHECK(aabb_near(lobj_shape_local_aabb(&s), V3(-1, -2, -3), V3(1, 2, 3)));
+    CHECK(NEAR(lobj_shape_volume(&s), 48));
+
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 1, 1)), V3(1, 2, 3)));
+    CHECK(VNEAR(lobj_shape_support(&s, V3(-1, 0.5, -0.1)), V3(-1, 2, -3)));
+    /* Axis direction: any point of the face is valid; a corner is returned. */
+    lobj_vec3 p = lobj_shape_support(&s, V3(0, 0, -1));
+    CHECK(NEAR(p.z, -3));
+    /* Zero direction: a corner. */
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, 0, 0)), V3(1, 2, 3)));
+}
+
+static void box_world_aabb(void)
+{
+    lobj_shape s = lobj_shape_box(V3(1, 2, 3));
+    /* 90 degrees about Y swaps the x and z extents. */
+    lobj_transform t = lobj_transform_make(V3(10, 0, 0), rot(V3(0, 1, 0), LOBJ_PI / 2));
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(7, -2, -1), V3(13, 2, 1)));
+    /* 45 degrees about Z on a unit cube: x and y extents become sqrt 2. */
+    lobj_shape cube = lobj_shape_box(V3(1, 1, 1));
+    t = lobj_transform_make(V3(0, 0, 0), rot(V3(0, 0, 1), LOBJ_PI / 4));
+    real r2 = lobj_real_sqrt(2);
+    CHECK(aabb_near(lobj_shape_world_aabb(&cube, &t), V3(-r2, -r2, -1), V3(r2, r2, 1)));
+}
+
 /* ---- reference counting of fixed-size shapes ---------------------------- */
 
 static void fixed_ref_unref(void)
@@ -89,6 +120,8 @@ int main(void)
     RUN(none_shape);
     RUN(sphere_queries);
     RUN(sphere_world_aabb);
+    RUN(box_queries);
+    RUN(box_world_aabb);
     RUN(fixed_ref_unref);
     return TEST_EXIT_CODE();
 }

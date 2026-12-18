@@ -20,12 +20,34 @@ static lobj_vec3 sphere_support(const lobj_sphere *sp, lobj_vec3 dir)
     return lobj_vec3_scale(n, sp->radius);
 }
 
+/* ---- box ---------------------------------------------------------------- */
+
+static lobj_aabb box_local_aabb(const lobj_box *b)
+{
+    return lobj_aabb_from_center(lobj_vec3_zero(), b->half_extents);
+}
+
+/* +1 for x >= 0 (including -0 and zero directions), else -1. */
+static real sign_pos(real x)
+{
+    return x < 0 ? (real)-1 : (real)1;
+}
+
+static lobj_vec3 box_support(const lobj_box *b, lobj_vec3 dir)
+{
+    /* The corner in the octant of dir. */
+    return lobj_vec3_make(sign_pos(dir.x) * b->half_extents.x,
+                          sign_pos(dir.y) * b->half_extents.y,
+                          sign_pos(dir.z) * b->half_extents.z);
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
 {
     switch (s->type) {
     case LOBJ_SHAPE_SPHERE: return sphere_local_aabb(&s->sphere);
+    case LOBJ_SHAPE_BOX:    return box_local_aabb(&s->box);
     default:                return lobj_aabb_empty();
     }
 }
@@ -36,6 +58,11 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
     case LOBJ_SHAPE_SPHERE:
         /* Rotation does not change a sphere. */
         return lobj_aabb_from_center(t->position, lobj_vec3_splat(s->sphere.radius));
+    case LOBJ_SHAPE_BOX: {
+        /* Exact for a box: its corners are the extreme points. */
+        lobj_aabb local = box_local_aabb(&s->box);
+        return lobj_aabb_transform(&local, t);
+    }
     default:
         return lobj_aabb_empty();
     }
@@ -48,6 +75,10 @@ real lobj_shape_volume(const lobj_shape *s)
         real r = s->sphere.radius;
         return (real)4 / 3 * LOBJ_PI * r * r * r;
     }
+    case LOBJ_SHAPE_BOX: {
+        lobj_vec3 h = s->box.half_extents;
+        return 8 * h.x * h.y * h.z;
+    }
     default:
         return 0;
     }
@@ -57,6 +88,7 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
 {
     switch (s->type) {
     case LOBJ_SHAPE_SPHERE: return sphere_support(&s->sphere, dir);
+    case LOBJ_SHAPE_BOX:    return box_support(&s->box, dir);
     default:                return lobj_vec3_zero();
     }
 }
