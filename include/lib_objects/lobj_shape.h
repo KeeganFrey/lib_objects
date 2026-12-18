@@ -39,7 +39,7 @@ typedef enum {
     LOBJ_SHAPE_CYLINDER,    /**< lobj_shape::cylinder. */
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
     LOBJ_SHAPE_CONVEX_HULL, /**< lobj_shape::hull. */
-    LOBJ_SHAPE_MESH,        /**< Reserved for the triangle mesh shape. */
+    LOBJ_SHAPE_MESH,        /**< lobj_shape::mesh. */
     LOBJ_SHAPE_COMPOUND,    /**< Reserved for the compound shape. */
     LOBJ_SHAPE_COUNT        /**< Number of shape types; not a shape. */
 } lobj_shape_type;
@@ -82,6 +82,16 @@ typedef struct {
 typedef struct lobj_convex_hull lobj_convex_hull;
 
 /**
+ * @brief Triangle mesh (opaque, heap-owned, refcounted, static only).
+ *
+ * Created with lobj_mesh_create() or loaded from an OBJ file, and read
+ * through the lobj_mesh_* accessors. Immutable after creation. A mesh need
+ * not be closed, so it has no volume or mass: use it for static geometry
+ * with lobj_mass_props_static().
+ */
+typedef struct lobj_mesh lobj_mesh;
+
+/**
  * @brief A shape: a type tag and the matching data.
  *
  * Zero-initializing gives LOBJ_SHAPE_NONE. Copying the struct makes a
@@ -95,6 +105,7 @@ typedef struct {
         lobj_capsule capsule; /**< Valid when type is LOBJ_SHAPE_CAPSULE. */
         lobj_cylinder cylinder; /**< Valid when type is LOBJ_SHAPE_CYLINDER. */
         lobj_convex_hull *hull; /**< Valid when type is LOBJ_SHAPE_CONVEX_HULL. */
+        lobj_mesh *mesh;        /**< Valid when type is LOBJ_SHAPE_MESH. */
     };
 } lobj_shape;
 
@@ -201,6 +212,45 @@ const uint32_t  *lobj_convex_hull_indices(const lobj_convex_hull *h);
 /** @} */
 
 /* ------------------------------------------------------------------------ */
+/** @name Triangle meshes
+ *  @{ */
+
+/**
+ * @brief Creates a triangle mesh from copies of the given arrays.
+ *
+ * Degenerate (zero-area) triangles and unused vertices are kept as given.
+ * The new shape starts with a reference count of 1, owned by the caller.
+ *
+ * @param lobj         Context; its allocator is used for the mesh.
+ * @param vertices     Array of vertex_count points.
+ * @param vertex_count Number of vertices; 1 to UINT32_MAX.
+ * @param indices      Array of index_count vertex indices, three per
+ *                     triangle. Counter-clockwise seen from the front.
+ * @param index_count  Number of indices; a non-zero multiple of 3.
+ * @param[out] out     The new shape. Set to LOBJ_SHAPE_NONE on failure.
+ * @param[out] err     Always written. Must not be NULL.
+ *                     - LOBJ_OK on success.
+ *                     - LOBJ_ERR_INVALID_ARG if an array is NULL, a count is
+ *                       out of range, an index is >= vertex_count, or a
+ *                       vertex is not finite.
+ *                     - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
+ */
+void lobj_mesh_create(lobj_ctx *lobj, const lobj_vec3 *vertices, size_t vertex_count,
+                      const uint32_t *indices, size_t index_count, lobj_shape *out,
+                      lobj_result *err);
+
+/** Number of vertices. */
+size_t           lobj_mesh_vertex_count(const lobj_mesh *m);
+/** The vertices; lobj_mesh_vertex_count() of them. */
+const lobj_vec3 *lobj_mesh_vertices(const lobj_mesh *m);
+/** Number of triangles. */
+size_t           lobj_mesh_triangle_count(const lobj_mesh *m);
+/** Vertex indices, three per triangle. */
+const uint32_t  *lobj_mesh_indices(const lobj_mesh *m);
+
+/** @} */
+
+/* ------------------------------------------------------------------------ */
 /** @name Queries (§6.3)
  *  Pure functions: no context, no allocation, no side effects. Results for a
  *  shape with invalid dimensions (such as a negative radius) are
@@ -228,7 +278,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t);
 
 /**
  * @brief Volume of s in cubic meters.
- * @return The volume, or 0 for LOBJ_SHAPE_NONE or an unknown type.
+ * @return The volume, or 0 for a triangle mesh (which need not be closed),
+ *         LOBJ_SHAPE_NONE or an unknown type.
  */
 real      lobj_shape_volume(const lobj_shape *s);
 

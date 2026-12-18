@@ -122,6 +122,18 @@ struct lobj_convex_hull {
 
 void lobj__hull_destroy(lobj_convex_hull *h);
 
+/* Triangle mesh. One block like the hull. Immutable after creation. */
+struct lobj_mesh {
+    lobj__object base;
+    size_t       vertex_count;
+    size_t       triangle_count;
+    lobj_vec3   *vertices; /* vertex_count */
+    uint32_t    *indices;  /* 3 * triangle_count */
+    lobj_aabb    aabb;     /* local */
+};
+
+void lobj__mesh_destroy(lobj_mesh *m);
+
 /* Support point of a set of points: the first point with the largest dot
  * product with dir. count must be > 0. */
 lobj_vec3 lobj__points_support(const lobj_vec3 *points, size_t count, lobj_vec3 dir);

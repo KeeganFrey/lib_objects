@@ -143,6 +143,7 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
     case LOBJ_SHAPE_CAPSULE: return capsule_local_aabb(&s->capsule);
     case LOBJ_SHAPE_CYLINDER: return cylinder_local_aabb(&s->cylinder);
     case LOBJ_SHAPE_CONVEX_HULL: return s->hull->aabb;
+    case LOBJ_SHAPE_MESH:        return s->mesh->aabb;
     default:                return lobj_aabb_empty();
     }
 }
@@ -164,6 +165,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
         return cylinder_world_aabb(&s->cylinder, t);
     case LOBJ_SHAPE_CONVEX_HULL:
         return lobj__points_world_aabb(s->hull->vertices, s->hull->vertex_count, t);
+    case LOBJ_SHAPE_MESH:
+        return lobj__points_world_aabb(s->mesh->vertices, s->mesh->vertex_count, t);
     default:
         return lobj_aabb_empty();
     }
@@ -204,6 +207,9 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
     case LOBJ_SHAPE_CYLINDER: return cylinder_support(&s->cylinder, dir);
     case LOBJ_SHAPE_CONVEX_HULL:
         return lobj__points_support(s->hull->vertices, s->hull->vertex_count, dir);
+    case LOBJ_SHAPE_MESH:
+        /* The support of a mesh is that of its convex hull: a vertex. */
+        return lobj__points_support(s->mesh->vertices, s->mesh->vertex_count, dir);
     default:                return lobj_vec3_zero();
     }
 }
@@ -214,6 +220,7 @@ lobj__object *lobj__shape_object(const lobj_shape *s)
 {
     switch (s->type) {
     case LOBJ_SHAPE_CONVEX_HULL: return &s->hull->base;
+    case LOBJ_SHAPE_MESH:        return &s->mesh->base;
     default:                     return NULL;
     }
 }
@@ -222,6 +229,7 @@ static void destroy(lobj_shape *s)
 {
     switch (s->type) {
     case LOBJ_SHAPE_CONVEX_HULL: lobj__hull_destroy(s->hull); break;
+    case LOBJ_SHAPE_MESH:        lobj__mesh_destroy(s->mesh); break;
     default:                     break;
     }
 }

@@ -145,6 +145,7 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
     case LOBJ_SHAPE_CAPSULE: return capsule_mass(&s->capsule, density, err);
     case LOBJ_SHAPE_CYLINDER: return cylinder_mass(&s->cylinder, density, err);
     case LOBJ_SHAPE_CONVEX_HULL: return hull_mass(s->hull, density, err);
-    default:                return invalid(err); /* none, plane, mesh, ... */
+    /* None, plane, and triangle mesh (static only: no defined volume). */
+    default:                return invalid(err);
     }
 }
