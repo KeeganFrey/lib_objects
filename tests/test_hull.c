@@ -404,6 +404,74 @@ static void tiny_and_huge_hulls(void)
     lobj_shutdown(lobj);
 }
 
+/* Is v one of the hull's vertices, exactly? */
+static int has_vertex(const lobj_convex_hull *h, lobj_vec3 v)
+{
+    const lobj_vec3 *hv = lobj_convex_hull_vertices(h);
+    for (size_t i = 0; i < lobj_convex_hull_vertex_count(h); i++)
+        if (hv[i].x == v.x && hv[i].y == v.y && hv[i].z == v.z)
+            return 1;
+    return 0;
+}
+
+/* Builds the hull and checks its vertex and triangle counts. On failure
+ * *s is LOBJ_SHAPE_NONE, which unref accepts. */
+static int hull_counts(lobj_ctx *lobj, const lobj_vec3 *pts, size_t n, size_t nv,
+                       size_t nt, lobj_shape *s)
+{
+    lobj_result err;
+    lobj_convex_hull_create(lobj, pts, n, s, &err);
+    return err == LOBJ_OK && lobj_convex_hull_vertex_count(s->hull) == nv &&
+           lobj_convex_hull_triangle_count(s->hull) == nt;
+}
+
+static void extreme_scales(void)
+{
+    /* The orientation test is exact for any finite input. These cases
+     * defeat double arithmetic when `real` is double: overflow, subnormals,
+     * and a spread of magnitudes too wide for any common scale. */
+    lobj_ctx *lobj = ctx();
+    lobj_result err;
+    lobj_shape s;
+    lobj_vec3 pts[8];
+    const real min = REAL_IS_FLOAT ? (real)FLT_TRUE_MIN : (real)DBL_TRUE_MIN;
+
+    /* A cube whose corners are a few subnormals from the origin. */
+    for (int i = 0; i < 8; i++)
+        pts[i] = lobj_vec3_scale(cube[i], 8 * min);
+    CHECK(hull_counts(lobj, pts, 8, 8, 12, &s));
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* A cube as large as `real` allows: its edges are REAL_MAX long. */
+    for (int i = 0; i < 8; i++)
+        pts[i] = lobj_vec3_scale(cube[i], REAL_MAX_VALUE / 2);
+    CHECK(hull_counts(lobj, pts, 8, 8, 12, &s));
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* A huge square pyramid with a point the smallest subnormal below the
+     * middle of its base: that point is a corner, so the base becomes four
+     * triangles to it. Points the same distance above the base, or on it,
+     * are inside. */
+    const real H = REAL_MAX_VALUE / 4;
+    const lobj_vec3 pyramid[8] = {
+        { -H, -H, 0 }, { H, -H, 0 }, { H, H, 0 }, { -H, H, 0 },
+        { 0, 0, H },   { 0, 0, -min }, { 0, 0, min }, { min, 0, 0 },
+    };
+    CHECK(hull_counts(lobj, pyramid, 8, 6, 8, &s) && has_vertex(s.hull, pyramid[5]));
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* Two corners so close that the double cross product of a new face
+     * underflows to 0; that must not abort the build. */
+    const real d = REAL_IS_FLOAT ? (real)1e-30 : (real)1e-170;
+    const lobj_vec3 close[5] = {
+        { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, d, 0 },
+    };
+    CHECK(hull_counts(lobj, close, 5, 5, 6, &s) && has_vertex(s.hull, close[4]));
+    lobj_shape_unref(lobj, &s, &err);
+
+    lobj_shutdown(lobj);
+}
+
 static void refcount_and_allocator(void)
 {
     test_alloc_state st = { 0, 0, -1 };
@@ -486,6 +554,7 @@ int main(void)
     RUN(jittered_flat_faces);
     RUN(invalid_input);
     RUN(tiny_and_huge_hulls);
+    RUN(extreme_scales);
     RUN(refcount_and_allocator);
     RUN(wrong_context_unref);
     RUN(out_of_memory);
