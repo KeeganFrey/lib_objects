@@ -18,6 +18,7 @@ add_library(lib_objects
     src/lobj_hull.c
     src/lobj_mass.c
     src/lobj_mesh.c
+    src/lobj_obj.c
     src/lobj_shape.c
 )
 target_include_directories(lib_objects

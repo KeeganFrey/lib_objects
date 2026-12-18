@@ -22,8 +22,10 @@ extern "C" {
 typedef enum {
     LOBJ_OK = 0,            /**< Success. */
     LOBJ_ERR_OUT_OF_MEMORY, /**< The allocator returned NULL. */
-    LOBJ_ERR_INVALID_ARG    /**< An argument, or a value computed from the
+    LOBJ_ERR_INVALID_ARG,   /**< An argument, or a value computed from the
                                  arguments, was out of range. */
+    LOBJ_ERR_IO,            /**< A file could not be opened or read. */
+    LOBJ_ERR_PARSE          /**< File contents were malformed. */
 } lobj_result;
 
 #ifdef __cplusplus
