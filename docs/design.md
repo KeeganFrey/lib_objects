@@ -588,15 +588,17 @@ lib_objects/
 │   ├── lobj_result.h      lobj_result codes (used by math and ctx)
 │   ├── lobj_ctx.h
 │   ├── lobj_math.h        header-only, public
-│   ├── lobj_shape.h
-│   ├── lobj_material.h
-│   └── lobj_mass.h
+│   ├── lobj_shape.h       shapes, hulls, meshes, compounds
+│   ├── lobj_material.h    header-only
+│   ├── lobj_mass.h
+│   └── lobj_obj.h         OBJ loading
 ├── src/                   implementation (.c)
 ├── tests/                 unit tests
 ├── examples/
 ├── docs/
 │   ├── design.md          (this file)
-│   └── math.md            math conventions and edge cases
+│   ├── math.md            math conventions and edge cases
+│   └── shapes.md          shapes, mass and materials: conventions
 └── CMakeLists.txt
 ```
 

@@ -78,6 +78,7 @@ if(DOXYGEN_FOUND)
     doxygen_add_docs(docs
         ${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects
         ${CMAKE_CURRENT_SOURCE_DIR}/docs/math.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/shapes.md
         COMMENT "Generating API documentation")
 endif()
 

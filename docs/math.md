@@ -2,7 +2,9 @@
 
 `lobj_math.h` is the small 3D math library that shapes, transforms and mass
 properties are built on (design note §2, §5). This page explains the
-conventions and the reasoning behind the less obvious behaviour.
+conventions and the reasoning behind the less obvious behaviour. Shapes,
+mass properties, materials and OBJ loading have their own page,
+[shapes.md](shapes.md).
 
 <!-- lobj_math.h below is plain text on purpose: Doxygen links it to the
      header's page, while a relative Markdown link breaks in the HTML. -->
@@ -160,9 +162,8 @@ Containment and overlap tests are **inclusive**: points on the boundary are
 inside, and boxes that only touch overlap.
 
 `lobj_aabb_transform` gives a box that contains the transformed box, but is
-usually larger than the tightest box around the transformed *shape*. The
-planned shape queries (design note §6.3, not yet implemented) can do better
-per shape.
+usually larger than the tightest box around the transformed *shape*.
+`lobj_shape_world_aabb()` does better per shape ([shapes.md](shapes.md) §4).
 
 ## 8. Tests
 
