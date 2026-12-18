@@ -142,6 +142,33 @@ static void capsule_invalid(void)
     CHECK(rejects(lobj_shape_capsule((real)1e20, 1), 1));
 }
 
+/* ---- cylinder ----------------------------------------------------------- */
+
+static void cylinder_mass(void)
+{
+    lobj_shape s = lobj_shape_cylinder(1, 2);
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, 2, &err);
+    CHECK(err == LOBJ_OK);
+    real m = 2 * LOBJ_PI * 4;
+    CHECK(NEAR(mp.mass, m));
+    /* m (3r^2 + H^2) / 12 with H = 4; m r^2 / 2 about the axis. */
+    CHECK(diag_near(&mp.inertia, m * 19 / 12, m / 2, m * 19 / 12));
+    CHECK(is_inverse(&mp.inertia, &mp.inv_inertia));
+}
+
+static void cylinder_invalid(void)
+{
+    CHECK(rejects(lobj_shape_cylinder(1, 0), 1)); /* unlike a capsule */
+    CHECK(rejects(lobj_shape_cylinder(0, 1), 1));
+    CHECK(rejects(lobj_shape_cylinder(-1, 1), 1));
+    CHECK(rejects(lobj_shape_cylinder(1, -1), 1));
+    CHECK(rejects(lobj_shape_cylinder((real)NAN, 1), 1));
+    CHECK(rejects(lobj_shape_cylinder(1, (real)INFINITY), 1));
+    CHECK(rejects(lobj_shape_cylinder((real)1e-20, (real)1e-20), 1));
+    CHECK(rejects(lobj_shape_cylinder((real)1e20, 1), 1));
+}
+
 int main(void)
 {
     RUN(static_props);
@@ -153,5 +180,7 @@ int main(void)
     RUN(capsule_mass);
     RUN(capsule_zero_height_is_sphere);
     RUN(capsule_invalid);
+    RUN(cylinder_mass);
+    RUN(cylinder_invalid);
     return TEST_EXIT_CODE();
 }

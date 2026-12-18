@@ -69,6 +69,45 @@ static lobj_vec3 capsule_support(const lobj_capsule *c, lobj_vec3 dir)
     return p;
 }
 
+/* ---- cylinder ----------------------------------------------------------- */
+
+static lobj_aabb cylinder_local_aabb(const lobj_cylinder *c)
+{
+    return lobj_aabb_from_center(
+        lobj_vec3_zero(), lobj_vec3_make(c->radius, c->half_height, c->radius));
+}
+
+/* Exact: along world axis i the cylinder reaches h |a_i| from its unit
+ * axis a, plus r sqrt(1 - a_i^2) from the rim of a cap (the cap disk's
+ * extent). sqrt(1 - a_i^2) is computed as sqrt(a_j^2 + a_k^2): the same for
+ * a unit axis, but without the cancellation that turns a rounding error of
+ * 1e-7 in a_i^2 into an extent error of 3e-4 when a_i is near 1. */
+static real cylinder_extent(real ai, real aj, real ak, real r, real h)
+{
+    return h * lobj_real_abs(ai) + r * lobj_real_sqrt(aj * aj + ak * ak);
+}
+
+static lobj_aabb cylinder_world_aabb(const lobj_cylinder *c, const lobj_transform *t)
+{
+    lobj_vec3 a = lobj_transform_direction(t, lobj_vec3_make(0, 1, 0));
+    real r = c->radius, h = c->half_height;
+    lobj_vec3 e = lobj_vec3_make(cylinder_extent(a.x, a.y, a.z, r, h),
+                                 cylinder_extent(a.y, a.z, a.x, r, h),
+                                 cylinder_extent(a.z, a.x, a.y, r, h));
+    return lobj_aabb_from_center(t->position, e);
+}
+
+static lobj_vec3 cylinder_support(const lobj_cylinder *c, lobj_vec3 dir)
+{
+    /* A point on the rim of the cap facing dir. With no sideways component
+     * the cap center is just as far, and is returned. */
+    lobj_result err;
+    lobj_vec3 radial = lobj_vec3_normalize(lobj_vec3_make(dir.x, 0, dir.z), &err);
+    lobj_vec3 p = lobj_vec3_scale(radial, c->radius); /* zero on failure */
+    p.y = sign_pos(dir.y) * c->half_height;
+    return p;
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
@@ -77,6 +116,7 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
     case LOBJ_SHAPE_SPHERE: return sphere_local_aabb(&s->sphere);
     case LOBJ_SHAPE_BOX:    return box_local_aabb(&s->box);
     case LOBJ_SHAPE_CAPSULE: return capsule_local_aabb(&s->capsule);
+    case LOBJ_SHAPE_CYLINDER: return cylinder_local_aabb(&s->cylinder);
     default:                return lobj_aabb_empty();
     }
 }
@@ -94,6 +134,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
     }
     case LOBJ_SHAPE_CAPSULE:
         return capsule_world_aabb(&s->capsule, t);
+    case LOBJ_SHAPE_CYLINDER:
+        return cylinder_world_aabb(&s->cylinder, t);
     default:
         return lobj_aabb_empty();
     }
@@ -114,6 +156,10 @@ real lobj_shape_volume(const lobj_shape *s)
         real r = s->capsule.radius, h = s->capsule.half_height;
         return LOBJ_PI * r * r * (2 * h + (real)4 / 3 * r);
     }
+    case LOBJ_SHAPE_CYLINDER: {
+        real r = s->cylinder.radius, h = s->cylinder.half_height;
+        return LOBJ_PI * r * r * 2 * h;
+    }
     default:
         return 0;
     }
@@ -125,6 +171,7 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
     case LOBJ_SHAPE_SPHERE: return sphere_support(&s->sphere, dir);
     case LOBJ_SHAPE_BOX:    return box_support(&s->box, dir);
     case LOBJ_SHAPE_CAPSULE: return capsule_support(&s->capsule, dir);
+    case LOBJ_SHAPE_CYLINDER: return cylinder_support(&s->cylinder, dir);
     default:                return lobj_vec3_zero();
     }
 }

@@ -33,7 +33,7 @@ typedef enum {
     LOBJ_SHAPE_SPHERE,      /**< lobj_shape::sphere. */
     LOBJ_SHAPE_BOX,         /**< lobj_shape::box. */
     LOBJ_SHAPE_CAPSULE,     /**< lobj_shape::capsule. */
-    LOBJ_SHAPE_CYLINDER,    /**< Reserved for the cylinder shape. */
+    LOBJ_SHAPE_CYLINDER,    /**< lobj_shape::cylinder. */
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
     LOBJ_SHAPE_CONVEX_HULL, /**< Reserved for the convex hull shape. */
     LOBJ_SHAPE_MESH,        /**< Reserved for the triangle mesh shape. */
@@ -63,6 +63,12 @@ typedef struct {
     real half_height; /**< Half the length of the cylinder part; >= 0. */
 } lobj_capsule;
 
+/** Cylinder along local Y, centered on the origin, with flat caps. */
+typedef struct {
+    real radius;      /**< Radius; must be > 0. */
+    real half_height; /**< Half the height; must be > 0. */
+} lobj_cylinder;
+
 /**
  * @brief A shape: a type tag and the matching data.
  *
@@ -75,6 +81,7 @@ typedef struct {
         lobj_sphere sphere; /**< Valid when type is LOBJ_SHAPE_SPHERE. */
         lobj_box    box;    /**< Valid when type is LOBJ_SHAPE_BOX. */
         lobj_capsule capsule; /**< Valid when type is LOBJ_SHAPE_CAPSULE. */
+        lobj_cylinder cylinder; /**< Valid when type is LOBJ_SHAPE_CYLINDER. */
     };
 } lobj_shape;
 
@@ -122,6 +129,16 @@ static inline lobj_shape lobj_shape_capsule(real radius, real half_height)
     s.type = LOBJ_SHAPE_CAPSULE;
     s.capsule.radius = radius;
     s.capsule.half_height = half_height;
+    return s;
+}
+
+/** Cylinder along local Y; see lobj_cylinder. */
+static inline lobj_shape lobj_shape_cylinder(real radius, real half_height)
+{
+    lobj_shape s = lobj_shape_none();
+    s.type = LOBJ_SHAPE_CYLINDER;
+    s.cylinder.radius = radius;
+    s.cylinder.half_height = half_height;
     return s;
 }
 

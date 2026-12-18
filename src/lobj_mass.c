@@ -107,6 +107,20 @@ static lobj_mass_props capsule_mass(const lobj_capsule *c, real density,
     return finish(mc + ms, lobj_vec3_zero(), &inertia, err);
 }
 
+static lobj_mass_props cylinder_mass(const lobj_cylinder *c, real density,
+                                     lobj_result *err)
+{
+    real r = c->radius, h = c->half_height;
+    if (!positive(r) || !positive(h))
+        return invalid(err);
+    real rr = r * r;
+    real m = density * LOBJ_PI * rr * 2 * h;
+    /* m (3r^2 + H^2) / 12 with H = 2h. */
+    real ixz = m * (rr / 4 + h * h / 3);
+    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(ixz, m * rr / 2, ixz));
+    return finish(m, lobj_vec3_zero(), &inertia, err);
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
@@ -121,6 +135,7 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
     case LOBJ_SHAPE_SPHERE: return sphere_mass(&s->sphere, density, err);
     case LOBJ_SHAPE_BOX:    return box_mass(&s->box, density, err);
     case LOBJ_SHAPE_CAPSULE: return capsule_mass(&s->capsule, density, err);
+    case LOBJ_SHAPE_CYLINDER: return cylinder_mass(&s->cylinder, density, err);
     default:                return invalid(err); /* none, plane, mesh, ... */
     }
 }

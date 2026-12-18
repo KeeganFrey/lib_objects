@@ -121,6 +121,37 @@ static void capsule_world_aabb(void)
     CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(-e, -e, -1), V3(e, e, 1)));
 }
 
+/* ---- cylinder ----------------------------------------------------------- */
+
+static void cylinder_queries(void)
+{
+    lobj_shape s = lobj_shape_cylinder(1, 2);
+    CHECK(s.type == LOBJ_SHAPE_CYLINDER);
+    CHECK(aabb_near(lobj_shape_local_aabb(&s), V3(-1, -2, -1), V3(1, 2, 1)));
+    CHECK(NEAR(lobj_shape_volume(&s), LOBJ_PI * 4));
+
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 1, 0)), V3(1, 2, 0)));
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, -1, -3)), V3(0, -2, -1)));
+    real d = 1 / lobj_real_sqrt(2);
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, -0.1, 1)), V3(d, -2, d)));
+    /* Straight up: the cap center (any cap point is as far). */
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, 1, 0)), V3(0, 2, 0)));
+}
+
+static void cylinder_world_aabb(void)
+{
+    lobj_shape s = lobj_shape_cylinder(1, 2);
+    lobj_transform t = lobj_transform_make(V3(1, 1, 1), lobj_quat_identity());
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(0, -1, 0), V3(2, 3, 2)));
+    /* Lying along Z after 90 degrees about X. */
+    t = lobj_transform_make(V3(0, 0, 0), rot(V3(1, 0, 0), LOBJ_PI / 2));
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(-1, -1, -2), V3(1, 1, 2)));
+    /* 45 degrees about Z: x and y reach h/sqrt2 + r/sqrt2. */
+    t = lobj_transform_make(V3(0, 0, 0), rot(V3(0, 0, 1), LOBJ_PI / 4));
+    real e = 3 / lobj_real_sqrt(2);
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(-e, -e, -1), V3(e, e, 1)));
+}
+
 /* ---- reference counting of fixed-size shapes ---------------------------- */
 
 static void fixed_ref_unref(void)
@@ -156,6 +187,8 @@ int main(void)
     RUN(box_world_aabb);
     RUN(capsule_queries);
     RUN(capsule_world_aabb);
+    RUN(cylinder_queries);
+    RUN(cylinder_world_aabb);
     RUN(fixed_ref_unref);
     return TEST_EXIT_CODE();
 }
