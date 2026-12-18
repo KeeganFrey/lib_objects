@@ -15,6 +15,8 @@ option(LOBJ_BUILD_TESTS "Build the lib_objects tests" ON)
 
 add_library(lib_objects
     src/lobj_ctx.c
+    src/lobj_mass.c
+    src/lobj_shape.c
 )
 target_include_directories(lib_objects
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include

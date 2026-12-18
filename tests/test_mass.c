@@ -1,0 +1,83 @@
+/* Tests for lobj_mass_props_from_shape (design note §8): closed-form values,
+ * invalid densities and dimensions, and float underflow / overflow of the
+ * computed result. */
+#include "lib_objects/lobj_mass.h"
+#include "test_check.h"
+#include "test_util.h"
+
+#include <float.h>
+
+static int is_static(const lobj_mass_props *mp)
+{
+    return mp->mass == 0 && mp->inv_mass == 0 &&
+           lobj_vec3_approx_eq(mp->center_of_mass, lobj_vec3_zero(), 0) &&
+           mat3_is_zero(&mp->inertia) && mat3_is_zero(&mp->inv_inertia);
+}
+
+/* Expects failure with LOBJ_ERR_INVALID_ARG and a static result. */
+static int rejects(lobj_shape s, real density)
+{
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, density, &err);
+    return err == LOBJ_ERR_INVALID_ARG && is_static(&mp);
+}
+
+static int diag_near(const lobj_mat3 *m, real x, real y, real z)
+{
+    lobj_mat3 d = lobj_mat3_diag(V3(x, y, z));
+    return lobj_mat3_approx_eq(m, &d, EPS);
+}
+
+static void static_props(void)
+{
+    lobj_mass_props mp = lobj_mass_props_static();
+    CHECK(is_static(&mp));
+}
+
+static void density_checks(void)
+{
+    lobj_shape s = lobj_shape_sphere(1);
+    CHECK(rejects(s, 0));
+    CHECK(rejects(s, -1));
+    CHECK(rejects(s, (real)NAN));
+    CHECK(rejects(s, (real)INFINITY));
+    CHECK(rejects(lobj_shape_none(), 1));
+}
+
+/* ---- sphere ------------------------------------------------------------- */
+
+static void sphere_mass(void)
+{
+    lobj_shape s = lobj_shape_sphere(2);
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, 3, &err);
+    CHECK(err == LOBJ_OK);
+    real m = 3 * (real)4 / 3 * LOBJ_PI * 8;
+    CHECK(NEAR(mp.mass, m));
+    CHECK(NEAR(mp.inv_mass, 1 / m));
+    CHECK(VNEAR(mp.center_of_mass, V3(0, 0, 0)));
+    real i = (real)2 / 5 * m * 4;
+    CHECK(diag_near(&mp.inertia, i, i, i));
+    CHECK(is_inverse(&mp.inertia, &mp.inv_inertia));
+}
+
+static void sphere_invalid(void)
+{
+    CHECK(rejects(lobj_shape_sphere(0), 1));
+    CHECK(rejects(lobj_shape_sphere(-1), 1));
+    CHECK(rejects(lobj_shape_sphere((real)NAN), 1));
+    CHECK(rejects(lobj_shape_sphere((real)INFINITY), 1));
+    /* Valid inputs whose result underflows (volume 0) or overflows. */
+    CHECK(rejects(lobj_shape_sphere((real)1e-20), 1));
+    CHECK(rejects(lobj_shape_sphere((real)1e20), 1));
+    CHECK(rejects(lobj_shape_sphere(1), FLT_MAX));
+}
+
+int main(void)
+{
+    RUN(static_props);
+    RUN(density_checks);
+    RUN(sphere_mass);
+    RUN(sphere_invalid);
+    return TEST_EXIT_CODE();
+}

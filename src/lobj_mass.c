@@ -1,0 +1,86 @@
+#include "lobj_internal.h"
+
+#include "lib_objects/lobj_mass.h"
+
+#include <assert.h>
+
+lobj_mass_props lobj_mass_props_static(void)
+{
+    lobj_mass_props mp;
+    mp.mass = 0;
+    mp.inv_mass = 0;
+    mp.center_of_mass = lobj_vec3_zero();
+    mp.inertia = lobj_mat3_zero();
+    mp.inv_inertia = lobj_mat3_zero();
+    return mp;
+}
+
+/* A dimension that must be strictly positive (radius, half-extent). */
+static bool positive(real x)
+{
+    return x > 0 && lobj_real_is_finite(x);
+}
+
+/* Fills in the inverses and applies the §8 check on the computed result:
+ * mass positive and finite, inv_mass and every entry of inertia and
+ * inv_inertia finite. Checking the computed inverses (not a determinant)
+ * catches overflow without rejecting small but valid shapes. */
+static lobj_mass_props finish(real mass, lobj_vec3 com, const lobj_mat3 *inertia,
+                              lobj_result *err)
+{
+    lobj_mass_props mp;
+    if (!(mass > 0) || !lobj_real_is_finite(mass) || !lobj_vec3_is_finite(com) ||
+        !lobj_mat3_is_finite(inertia))
+        goto fail;
+    mp.mass = mass;
+    mp.inv_mass = 1 / mass;
+    if (!lobj_real_is_finite(mp.inv_mass))
+        goto fail;
+    mp.center_of_mass = com;
+    mp.inertia = *inertia;
+    mp.inv_inertia = lobj_mat3_inverse(inertia, err);
+    if (*err != LOBJ_OK)
+        goto fail;
+    *err = LOBJ_OK;
+    return mp;
+
+fail:
+    *err = LOBJ_ERR_INVALID_ARG;
+    return lobj_mass_props_static();
+}
+
+static lobj_mass_props invalid(lobj_result *err)
+{
+    *err = LOBJ_ERR_INVALID_ARG;
+    return lobj_mass_props_static();
+}
+
+/* ---- primitives (closed form, about the origin) ------------------------- */
+
+static lobj_mass_props sphere_mass(const lobj_sphere *sp, real density,
+                                   lobj_result *err)
+{
+    real r = sp->radius;
+    if (!positive(r))
+        return invalid(err);
+    real m = density * (real)4 / 3 * LOBJ_PI * r * r * r;
+    real i = (real)2 / 5 * m * r * r;
+    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_splat(i));
+    return finish(m, lobj_vec3_zero(), &inertia, err);
+}
+
+/* ---- dispatch ----------------------------------------------------------- */
+
+lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
+                                           lobj_result *err)
+{
+    assert(err != NULL);
+    /* !(density > 0) also rejects NaN. */
+    if (!(density > 0) || !lobj_real_is_finite(density))
+        return invalid(err);
+
+    switch (s->type) {
+    case LOBJ_SHAPE_SPHERE: return sphere_mass(&s->sphere, density, err);
+    default:                return invalid(err); /* none, plane, mesh, ... */
+    }
+}

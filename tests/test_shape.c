@@ -1,0 +1,94 @@
+/* Tests for the shape queries in lobj_shape.h (design note §6.3, §9.2):
+ * local and world AABBs (including rotated shapes), volumes and support
+ * points in axis and diagonal directions. */
+#include "lib_objects/lobj_shape.h"
+#include "test_check.h"
+#include "test_util.h"
+
+static lobj_quat rot(lobj_vec3 axis, real angle)
+{
+    lobj_result err;
+    return lobj_quat_from_axis_angle(axis, angle, &err);
+}
+
+/* ---- none --------------------------------------------------------------- */
+
+static void none_shape(void)
+{
+    lobj_shape s = lobj_shape_none();
+    lobj_shape zero = { 0 };
+    lobj_transform t = lobj_transform_identity();
+    CHECK(s.type == LOBJ_SHAPE_NONE && zero.type == LOBJ_SHAPE_NONE);
+    lobj_aabb b = lobj_shape_local_aabb(&s);
+    CHECK(lobj_aabb_is_empty(&b));
+    b = lobj_shape_world_aabb(&s, &t);
+    CHECK(lobj_aabb_is_empty(&b));
+    CHECK(lobj_shape_volume(&s) == 0);
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 0, 0)), V3(0, 0, 0)));
+
+    /* An out-of-range type behaves like none. */
+    lobj_shape bad = lobj_shape_none();
+    bad.type = LOBJ_SHAPE_COUNT;
+    b = lobj_shape_local_aabb(&bad);
+    CHECK(lobj_aabb_is_empty(&b));
+    CHECK(lobj_shape_volume(&bad) == 0);
+}
+
+/* ---- sphere ------------------------------------------------------------- */
+
+static void sphere_queries(void)
+{
+    lobj_shape s = lobj_shape_sphere(2);
+    CHECK(s.type == LOBJ_SHAPE_SPHERE && s.sphere.radius == 2);
+    CHECK(aabb_near(lobj_shape_local_aabb(&s), V3(-2, -2, -2), V3(2, 2, 2)));
+    CHECK(NEAR(lobj_shape_volume(&s), (real)4 / 3 * LOBJ_PI * 8));
+
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 0, 0)), V3(2, 0, 0)));
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, -5, 0)), V3(0, -2, 0)));
+    real d = 2 / lobj_real_sqrt(3);
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 1, -1)), V3(d, d, -d)));
+    /* Zero direction: still a point on the surface. */
+    CHECK(NEAR(lobj_vec3_length(lobj_shape_support(&s, V3(0, 0, 0))), 2));
+}
+
+static void sphere_world_aabb(void)
+{
+    lobj_shape s = lobj_shape_sphere(1);
+    lobj_transform t = lobj_transform_make(V3(1, 2, 3), rot(V3(1, 1, 0), (real)0.7));
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(0, 1, 2), V3(2, 3, 4)));
+}
+
+/* ---- reference counting of fixed-size shapes ---------------------------- */
+
+static void fixed_ref_unref(void)
+{
+    lobj_result err;
+    lobj_ctx *lobj = lobj_init(NULL, &err);
+    CHECK(lobj != NULL);
+
+    lobj_shape a = lobj_shape_sphere(1);
+    lobj_shape b = lobj_shape_ref(lobj, &a);
+    CHECK(b.type == LOBJ_SHAPE_SPHERE && b.sphere.radius == 1);
+
+    err = ERR_GARBAGE;
+    lobj_shape_unref(lobj, &b, &err);
+    CHECK(err == LOBJ_OK && b.type == LOBJ_SHAPE_NONE);
+    lobj_shape_unref(lobj, &a, &err);
+    CHECK(err == LOBJ_OK && a.type == LOBJ_SHAPE_NONE);
+
+    /* Unref of an empty shape does nothing. */
+    err = ERR_GARBAGE;
+    lobj_shape_unref(lobj, &a, &err);
+    CHECK(err == LOBJ_OK && a.type == LOBJ_SHAPE_NONE);
+
+    lobj_shutdown(lobj);
+}
+
+int main(void)
+{
+    RUN(none_shape);
+    RUN(sphere_queries);
+    RUN(sphere_world_aabb);
+    RUN(fixed_ref_unref);
+    return TEST_EXIT_CODE();
+}

@@ -5,6 +5,8 @@
 // function from each group.
 #include "lib_objects/lobj_math.h"
 #include "lib_objects/lobj_ctx.h"
+#include "lib_objects/lobj_mass.h"
+#include "lib_objects/lobj_shape.h"
 #include "test_check.h"
 
 #include <limits>
@@ -65,10 +67,21 @@ static void context_links_from_cpp(void)
     lobj_shutdown(lobj);
 }
 
+// The shape and mass headers are public too: check they compile and link.
+static void shapes_link_from_cpp(void)
+{
+    lobj_shape s = lobj_shape_sphere(1);
+    CHECK(lobj_real_approx_eq(lobj_shape_volume(&s), real(4) / 3 * LOBJ_PI, EPS));
+    lobj_result err;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, 1, &err);
+    CHECK(err == LOBJ_OK && mp.mass > 0);
+}
+
 int main()
 {
     RUN(scalars_use_real_precision);
     RUN(one_of_each);
     RUN(context_links_from_cpp);
+    RUN(shapes_link_from_cpp);
     return TEST_EXIT_CODE();
 }
