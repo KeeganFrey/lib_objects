@@ -96,7 +96,7 @@ relies on someone else's reference).
   with a different context fails with `LOBJ_ERR_INVALID_ARG` and leaves the
   shape alone; `lobj_shape_ref()` asserts in debug builds.
 - The count is atomic and the data never changes, so one shape can be read,
-  referenced and released from several threads at once (§4.5).
+  referenced and released from several threads at once (design note §4.5).
 
 A compound takes its own reference to each child, so the caller can release
 its children before or after the compound.
@@ -171,7 +171,7 @@ lobj_obj.h reads the geometry of a Wavefront OBJ file, from memory
 
 `lobj_compound_create()` takes an array of children, each a shape and a
 `lobj_transform` placing it in the compound's local space. The array is
-copied and the compound is immutable afterwards (§9.3).
+copied and the compound is immutable afterwards (design note §9.3).
 
 - Children may be any shape except `NONE` and plane, including other
   compounds and meshes (a compound containing a mesh then has no mass).
@@ -215,7 +215,7 @@ lobj_material.h is plain data and header-only.
   handle that the library stores but never owns or reads.
 
 Preset materials (steel, wood, rubber, ...) are test helpers in
-`tests/test_materials.h`, not part of the library (§7).
+`tests/test_materials.h`, not part of the library (design note §7).
 
 ## 10. Tests
 
