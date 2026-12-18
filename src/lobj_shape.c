@@ -178,21 +178,23 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
 real lobj_shape_volume(const lobj_shape *s)
 {
     switch (s->type) {
+    /* Primitives in double, so that r^3 neither underflows nor loses
+     * precision before the result is rounded to `real` (see lobj_mass.c). */
     case LOBJ_SHAPE_SPHERE: {
-        real r = s->sphere.radius;
-        return (real)4 / 3 * LOBJ_PI * r * r * r;
+        double r = s->sphere.radius;
+        return lobj__real_from_double(4.0 / 3 * LOBJ_PI_D * r * r * r);
     }
     case LOBJ_SHAPE_BOX: {
         lobj_vec3 h = s->box.half_extents;
-        return 8 * h.x * h.y * h.z;
+        return lobj__real_from_double(8.0 * h.x * h.y * h.z);
     }
     case LOBJ_SHAPE_CAPSULE: {
-        real r = s->capsule.radius, h = s->capsule.half_height;
-        return LOBJ_PI * r * r * (2 * h + (real)4 / 3 * r);
+        double r = s->capsule.radius, h = s->capsule.half_height;
+        return lobj__real_from_double(LOBJ_PI_D * r * r * (2 * h + 4.0 / 3 * r));
     }
     case LOBJ_SHAPE_CYLINDER: {
-        real r = s->cylinder.radius, h = s->cylinder.half_height;
-        return LOBJ_PI * r * r * 2 * h;
+        double r = s->cylinder.radius, h = s->cylinder.half_height;
+        return lobj__real_from_double(LOBJ_PI_D * r * r * 2 * h);
     }
     case LOBJ_SHAPE_CONVEX_HULL:
         return s->hull->volume;

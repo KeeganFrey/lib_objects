@@ -109,14 +109,45 @@ static bool parse_number(const char *s, size_t len, double *out)
     return true;
 }
 
+/* A texture or normal index field: an optional '-' and at least one digit.
+ * Its value is not used. */
+static bool valid_ref_field(const char *s, const char *e)
+{
+    if (s < e && *s == '-')
+        s++;
+    if (s == e)
+        return false;
+    for (; s < e; s++)
+        if (!is_digit(*s))
+            return false;
+    return true;
+}
+
 /* Vertex reference "i", "i/t", "i//n" or "i/t/n": resolves i to a 0-based
  * index. Positive indices may refer to vertices defined later; they are
- * checked once the whole file has been read. */
+ * checked once the whole file has been read. The t and n fields are
+ * checked for form only: t may be empty only when n follows ("i//n"). */
 static bool parse_index(const char *s, size_t len, size_t nverts, uint32_t *out)
 {
-    const char *e = s;
-    while (e < s + len && *e != '/')
+    const char *end = s + len, *e = s;
+    while (e < end && *e != '/')
         e++;
+    if (e < end) {
+        const char *t = e + 1, *te = t;
+        while (te < end && *te != '/')
+            te++;
+        if (te == end) { /* i/t */
+            if (!valid_ref_field(t, te))
+                return false;
+        } else {         /* i/t/n or i//n */
+            const char *n = te + 1, *ne = n;
+            while (ne < end && *ne != '/')
+                ne++;
+            if (ne != end || (t != te && !valid_ref_field(t, te)) ||
+                !valid_ref_field(n, ne))
+                return false;
+        }
+    }
     bool neg = false;
     if (s < e && *s == '-') {
         neg = true;

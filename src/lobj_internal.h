@@ -70,6 +70,9 @@ static inline bool lobj__reserve(lobj_ctx *lobj, void **ptr, size_t *cap,
     return true;
 }
 
+/* Pi in double, for computations done in double. */
+#define LOBJ_PI_D 3.14159265358979323846
+
 /* d converted to `real`, or +/-infinity if it is beyond the range of
  * `real`. A plain cast of an out-of-range double to float is undefined
  * behavior (C17 6.3.1.5). NaN stays NaN. */

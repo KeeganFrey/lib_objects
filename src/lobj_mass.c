@@ -61,18 +61,32 @@ static lobj_mass_props invalid(lobj_result *err)
     return lobj_mass_props_static();
 }
 
+/* finish() for a primitive: mass and diagonal inertia computed in double.
+ * Double has room for every intermediate of a float shape (a radius of
+ * FLT_MAX cubed is about 4e115), so products such as density * 4 cannot
+ * overflow before r^3 brings them back into range, and small shapes keep
+ * their precision. Only the final values are rounded to `real`, where the
+ * usual finite-result check applies. */
+static lobj_mass_props finish_diag(double mass, double ix, double iy, double iz,
+                                   lobj_result *err)
+{
+    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(
+        lobj__real_from_double(ix), lobj__real_from_double(iy),
+        lobj__real_from_double(iz)));
+    return finish(lobj__real_from_double(mass), lobj_vec3_zero(), &inertia, err);
+}
+
 /* ---- primitives (closed form, about the origin) ------------------------- */
 
 static lobj_mass_props sphere_mass(const lobj_sphere *sp, real density,
                                    lobj_result *err)
 {
-    real r = sp->radius;
-    if (!positive(r))
+    if (!positive(sp->radius))
         return invalid(err);
-    real m = density * (real)4 / 3 * LOBJ_PI * r * r * r;
-    real i = (real)2 / 5 * m * r * r;
-    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_splat(i));
-    return finish(m, lobj_vec3_zero(), &inertia, err);
+    double r = sp->radius;
+    double m = (double)density * (4.0 / 3 * LOBJ_PI_D * r * r * r);
+    double i = 0.4 * m * r * r;
+    return finish_diag(m, i, i, i, err);
 }
 
 static lobj_mass_props box_mass(const lobj_box *b, real density, lobj_result *err)
@@ -80,12 +94,11 @@ static lobj_mass_props box_mass(const lobj_box *b, real density, lobj_result *er
     lobj_vec3 h = b->half_extents;
     if (!positive(h.x) || !positive(h.y) || !positive(h.z))
         return invalid(err);
-    real m = density * 8 * h.x * h.y * h.z;
+    double x = h.x, y = h.y, z = h.z;
+    double m = (double)density * (8 * x * y * z);
     /* m/12 * (size_a^2 + size_b^2) with size = 2 * half-extent. */
-    real xx = h.x * h.x, yy = h.y * h.y, zz = h.z * h.z;
-    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(
-        m / 3 * (yy + zz), m / 3 * (xx + zz), m / 3 * (xx + yy)));
-    return finish(m, lobj_vec3_zero(), &inertia, err);
+    return finish_diag(m, m / 3 * (y * y + z * z), m / 3 * (x * x + z * z),
+                       m / 3 * (x * x + y * y), err);
 }
 
 /* Cylinder part plus two hemispheres. Each hemisphere has its center of
@@ -94,39 +107,40 @@ static lobj_mass_props box_mass(const lobj_box *b, real density, lobj_result *er
 static lobj_mass_props capsule_mass(const lobj_capsule *c, real density,
                                     lobj_result *err)
 {
-    real r = c->radius, h = c->half_height;
-    if (!positive(r) || !non_negative(h))
+    if (!positive(c->radius) || !non_negative(c->half_height))
         return invalid(err);
-    real rr = r * r;
-    real mc = density * LOBJ_PI * rr * 2 * h;           /* cylinder */
-    real ms = density * (real)4 / 3 * LOBJ_PI * rr * r; /* both caps */
-    real iy = mc * rr / 2 + ms * (real)2 / 5 * rr;
-    real ixz = mc * (rr / 4 + h * h / 3) +
-               ms * ((real)2 / 5 * rr + h * h + (real)3 / 4 * h * r);
-    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(ixz, iy, ixz));
-    return finish(mc + ms, lobj_vec3_zero(), &inertia, err);
+    double r = c->radius, h = c->half_height, rr = r * r;
+    double mc = (double)density * (LOBJ_PI_D * rr * 2 * h);      /* cylinder */
+    double ms = (double)density * (4.0 / 3 * LOBJ_PI_D * rr * r); /* both caps */
+    double iy = mc * rr / 2 + ms * 0.4 * rr;
+    double ixz = mc * (rr / 4 + h * h / 3) + ms * (0.4 * rr + h * h + 0.75 * h * r);
+    return finish_diag(mc + ms, ixz, iy, ixz, err);
 }
 
 static lobj_mass_props cylinder_mass(const lobj_cylinder *c, real density,
                                      lobj_result *err)
 {
-    real r = c->radius, h = c->half_height;
-    if (!positive(r) || !positive(h))
+    if (!positive(c->radius) || !positive(c->half_height))
         return invalid(err);
-    real rr = r * r;
-    real m = density * LOBJ_PI * rr * 2 * h;
+    double r = c->radius, h = c->half_height, rr = r * r;
+    double m = (double)density * (LOBJ_PI_D * rr * 2 * h);
     /* m (3r^2 + H^2) / 12 with H = 2h. */
-    real ixz = m * (rr / 4 + h * h / 3);
-    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(ixz, m * rr / 2, ixz));
-    return finish(m, lobj_vec3_zero(), &inertia, err);
+    double ixz = m * (rr / 4 + h * h / 3);
+    return finish_diag(m, ixz, m * rr / 2, ixz, err);
 }
 
 /* Computed once at creation for density 1 (lobj_hull.c); scales linearly. */
 static lobj_mass_props hull_mass(const lobj_convex_hull *h, real density,
                                  lobj_result *err)
 {
-    lobj_mat3 inertia = lobj_mat3_scale(&h->unit_inertia, density);
-    return finish(density * h->volume, h->centroid, &inertia, err);
+    lobj_mat3 inertia;
+    for (int j = 0; j < 3; j++) /* in double, like the primitives */
+        inertia.c[j] = lobj_vec3_make(
+            lobj__real_from_double((double)density * h->unit_inertia.c[j].x),
+            lobj__real_from_double((double)density * h->unit_inertia.c[j].y),
+            lobj__real_from_double((double)density * h->unit_inertia.c[j].z));
+    return finish(lobj__real_from_double((double)density * h->volume), h->centroid,
+                  &inertia, err);
 }
 
 /* Parallel-axis term m (|d|^2 Id - d d^T). */

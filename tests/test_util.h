@@ -4,12 +4,22 @@
 
 #include "lib_objects/lobj_math.h"
 
+#include <float.h>
+
 #define EPS ((real)1e-5)
 
 /* Any value that is not LOBJ_OK, to prove *err is always written. */
 #define ERR_GARBAGE ((lobj_result)0x7f)
 
 #define V3(x, y, z) lobj_vec3_make((real)(x), (real)(y), (real)(z))
+
+/* Dimensions whose cube underflows to 0 / overflows to infinity in `real`,
+ * and the largest `real`, so the edge-case tests hold whether `real` is
+ * float or double (real.h allows either). */
+#define REAL_IS_FLOAT (sizeof(real) == sizeof(float))
+#define TINY_DIM ((real)(REAL_IS_FLOAT ? 1e-20 : 1e-200))
+#define HUGE_DIM ((real)(REAL_IS_FLOAT ? 1e20 : 1e200))
+#define REAL_MAX_VALUE ((real)(REAL_IS_FLOAT ? FLT_MAX : DBL_MAX))
 #define NEAR(a, b) lobj_real_approx_eq((a), (b), EPS)
 #define VNEAR(a, b) lobj_vec3_approx_eq((a), (b), EPS)
 

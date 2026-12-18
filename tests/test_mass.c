@@ -68,9 +68,23 @@ static void sphere_invalid(void)
     CHECK(rejects(lobj_shape_sphere((real)NAN), 1));
     CHECK(rejects(lobj_shape_sphere((real)INFINITY), 1));
     /* Valid inputs whose result underflows (volume 0) or overflows. */
-    CHECK(rejects(lobj_shape_sphere((real)1e-20), 1));
-    CHECK(rejects(lobj_shape_sphere((real)1e20), 1));
-    CHECK(rejects(lobj_shape_sphere(1), FLT_MAX));
+    CHECK(rejects(lobj_shape_sphere(TINY_DIM), 1));
+    CHECK(rejects(lobj_shape_sphere(HUGE_DIM), 1));
+    CHECK(rejects(lobj_shape_sphere(1), REAL_MAX_VALUE));
+}
+
+static void no_intermediate_overflow(void)
+{
+    /* density * 4 alone would overflow float, but the mass (4e8 kg for
+     * float, similar for double) is representable: it must be accepted. */
+    real density = REAL_MAX_VALUE / 2;
+    real r = REAL_IS_FLOAT ? (real)1e-10 : (real)1e-100;
+    lobj_shape s = lobj_shape_sphere(r);
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, density, &err);
+    CHECK(err == LOBJ_OK);
+    double rd = r, expect = (double)density * (4.0 / 3 * 3.14159265358979 * rd * rd * rd);
+    CHECK(lobj_real_approx_eq(mp.mass, (real)expect, (real)1e-5));
 }
 
 /* ---- box ---------------------------------------------------------------- */
@@ -98,8 +112,8 @@ static void box_invalid(void)
     CHECK(rejects(lobj_shape_box(V3(-1, -1, 1)), 1));
     CHECK(rejects(lobj_shape_box(V3(1, 1, NAN)), 1));
     CHECK(rejects(lobj_shape_box(V3(INFINITY, 1, 1)), 1));
-    CHECK(rejects(lobj_shape_box(V3(1e-20, 1e-20, 1e-20)), 1));
-    CHECK(rejects(lobj_shape_box(V3(1e20, 1e20, 1e20)), 1));
+    CHECK(rejects(lobj_shape_box(lobj_vec3_splat(TINY_DIM)), 1));
+    CHECK(rejects(lobj_shape_box(lobj_vec3_splat(HUGE_DIM)), 1));
 }
 
 /* ---- capsule ------------------------------------------------------------ */
@@ -138,8 +152,8 @@ static void capsule_invalid(void)
     CHECK(rejects(lobj_shape_capsule(1, -1), 1));
     CHECK(rejects(lobj_shape_capsule(1, (real)NAN), 1));
     CHECK(rejects(lobj_shape_capsule(1, (real)INFINITY), 1));
-    CHECK(rejects(lobj_shape_capsule((real)1e-20, 0), 1));
-    CHECK(rejects(lobj_shape_capsule((real)1e20, 1), 1));
+    CHECK(rejects(lobj_shape_capsule(TINY_DIM, 0), 1));
+    CHECK(rejects(lobj_shape_capsule(HUGE_DIM, 1), 1));
 }
 
 /* ---- cylinder ----------------------------------------------------------- */
@@ -165,8 +179,8 @@ static void cylinder_invalid(void)
     CHECK(rejects(lobj_shape_cylinder(1, -1), 1));
     CHECK(rejects(lobj_shape_cylinder((real)NAN, 1), 1));
     CHECK(rejects(lobj_shape_cylinder(1, (real)INFINITY), 1));
-    CHECK(rejects(lobj_shape_cylinder((real)1e-20, (real)1e-20), 1));
-    CHECK(rejects(lobj_shape_cylinder((real)1e20, 1), 1));
+    CHECK(rejects(lobj_shape_cylinder(TINY_DIM, TINY_DIM), 1));
+    CHECK(rejects(lobj_shape_cylinder(HUGE_DIM, 1), 1));
 }
 
 int main(void)
@@ -175,6 +189,7 @@ int main(void)
     RUN(density_checks);
     RUN(sphere_mass);
     RUN(sphere_invalid);
+    RUN(no_intermediate_overflow);
     RUN(box_mass);
     RUN(box_invalid);
     RUN(capsule_mass);

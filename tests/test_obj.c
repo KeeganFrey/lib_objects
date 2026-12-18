@@ -102,6 +102,8 @@ static void syntax_variants(void)
                        5, 3) == LOBJ_OK);
     /* A face may come before the vertices it uses (positive indices). */
     CHECK(parse_counts("f 1 2 3\nv 0 0 0\nv 1 0 0\nv 0 1 0\n", 3, 1) == LOBJ_OK);
+    /* Negative texture / normal indices are well formed. */
+    CHECK(parse_counts("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/-1/-1 2//-1 3/-2\n", 3, 1) == LOBJ_OK);
     /* Ignored statements, including lines and points. */
     CHECK(parse_counts("v 0 0 0\nv 1 0 0\nv 0 1 0\nl 1 2\np 1\nvp 0.5\n"
                        "cstype bezier\nf 1 2 3\n", 3, 1) == LOBJ_OK);
@@ -137,7 +139,7 @@ static void malformed(void)
         "v 1e 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
         "v nan 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
         "v inf 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
-        "v 1e39 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",    /* overflows float */
+        "v 1e400 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",   /* overflows `real` */
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2\n",         /* too few vertices */
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 0\n",       /* index 0 */
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n",       /* out of range */
@@ -145,6 +147,13 @@ static void malformed(void)
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 x\n",
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 /3\n",
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 99999999999\n",
+        /* Malformed texture / normal fields. */
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/foo 2/1 3/1\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/ 2/ 3/\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1// 2// 3//\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/1/x 2/1/1 3/1/1\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/1/1/1 2 3\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1//- 2 3\n",
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         lobj_result r = parse_counts(bad[i], 0, 0);
