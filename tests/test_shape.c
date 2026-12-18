@@ -89,6 +89,38 @@ static void box_world_aabb(void)
     CHECK(aabb_near(lobj_shape_world_aabb(&cube, &t), V3(-r2, -r2, -1), V3(r2, r2, 1)));
 }
 
+/* ---- capsule ------------------------------------------------------------ */
+
+static void capsule_queries(void)
+{
+    lobj_shape s = lobj_shape_capsule(1, 2);
+    CHECK(s.type == LOBJ_SHAPE_CAPSULE);
+    CHECK(aabb_near(lobj_shape_local_aabb(&s), V3(-1, -3, -1), V3(1, 3, 1)));
+    CHECK(NEAR(lobj_shape_volume(&s), LOBJ_PI * 4 + (real)4 / 3 * LOBJ_PI));
+
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, 1, 0)), V3(0, 3, 0)));
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, -1, 0)), V3(0, -3, 0)));
+    CHECK(VNEAR(lobj_shape_support(&s, V3(1, 0, 0)), V3(1, 2, 0)));
+    real d = 1 / lobj_real_sqrt(2);
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, -1, -1)), V3(0, -2 - d, -d)));
+
+    /* Half-height 0 is a sphere. */
+    lobj_shape sp = lobj_shape_capsule(2, 0);
+    CHECK(NEAR(lobj_shape_volume(&sp), (real)4 / 3 * LOBJ_PI * 8));
+}
+
+static void capsule_world_aabb(void)
+{
+    lobj_shape s = lobj_shape_capsule(1, 2);
+    /* Lying along X after 90 degrees about Z. */
+    lobj_transform t = lobj_transform_make(V3(0, 5, 0), rot(V3(0, 0, 1), LOBJ_PI / 2));
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(-3, 4, -1), V3(3, 6, 1)));
+    /* 45 degrees: tighter than the transformed local box. */
+    t = lobj_transform_make(V3(0, 0, 0), rot(V3(0, 0, 1), LOBJ_PI / 4));
+    real e = 2 / lobj_real_sqrt(2) + 1;
+    CHECK(aabb_near(lobj_shape_world_aabb(&s, &t), V3(-e, -e, -1), V3(e, e, 1)));
+}
+
 /* ---- reference counting of fixed-size shapes ---------------------------- */
 
 static void fixed_ref_unref(void)
@@ -122,6 +154,8 @@ int main(void)
     RUN(sphere_world_aabb);
     RUN(box_queries);
     RUN(box_world_aabb);
+    RUN(capsule_queries);
+    RUN(capsule_world_aabb);
     RUN(fixed_ref_unref);
     return TEST_EXIT_CODE();
 }

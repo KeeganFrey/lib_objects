@@ -102,6 +102,46 @@ static void box_invalid(void)
     CHECK(rejects(lobj_shape_box(V3(1e20, 1e20, 1e20)), 1));
 }
 
+/* ---- capsule ------------------------------------------------------------ */
+
+static void capsule_mass(void)
+{
+    lobj_shape s = lobj_shape_capsule(1, 1);
+    lobj_result err = ERR_GARBAGE;
+    lobj_mass_props mp = lobj_mass_props_from_shape(&s, 1, &err);
+    CHECK(err == LOBJ_OK);
+    /* Cylinder 2 pi plus caps 4/3 pi. */
+    CHECK(NEAR(mp.mass, LOBJ_PI * (real)10 / 3));
+    CHECK(VNEAR(mp.center_of_mass, V3(0, 0, 0)));
+    /* Hand-computed: Iyy = pi (1 + 1.6/3), Ixx = pi (7/6 + 8.6/3). */
+    real iy = LOBJ_PI * (1 + (real)1.6 / 3);
+    real ix = LOBJ_PI * ((real)7 / 6 + (real)8.6 / 3);
+    CHECK(diag_near(&mp.inertia, ix, iy, ix));
+    CHECK(is_inverse(&mp.inertia, &mp.inv_inertia));
+}
+
+static void capsule_zero_height_is_sphere(void)
+{
+    lobj_shape c = lobj_shape_capsule(2, 0), sp = lobj_shape_sphere(2);
+    lobj_result err;
+    lobj_mass_props a = lobj_mass_props_from_shape(&c, 1, &err);
+    CHECK(err == LOBJ_OK);
+    lobj_mass_props b = lobj_mass_props_from_shape(&sp, 1, &err);
+    CHECK(NEAR(a.mass, b.mass));
+    CHECK(lobj_mat3_approx_eq(&a.inertia, &b.inertia, EPS));
+}
+
+static void capsule_invalid(void)
+{
+    CHECK(rejects(lobj_shape_capsule(0, 1), 1));
+    CHECK(rejects(lobj_shape_capsule(-1, 1), 1));
+    CHECK(rejects(lobj_shape_capsule(1, -1), 1));
+    CHECK(rejects(lobj_shape_capsule(1, (real)NAN), 1));
+    CHECK(rejects(lobj_shape_capsule(1, (real)INFINITY), 1));
+    CHECK(rejects(lobj_shape_capsule((real)1e-20, 0), 1));
+    CHECK(rejects(lobj_shape_capsule((real)1e20, 1), 1));
+}
+
 int main(void)
 {
     RUN(static_props);
@@ -110,5 +150,8 @@ int main(void)
     RUN(sphere_invalid);
     RUN(box_mass);
     RUN(box_invalid);
+    RUN(capsule_mass);
+    RUN(capsule_zero_height_is_sphere);
+    RUN(capsule_invalid);
     return TEST_EXIT_CODE();
 }

@@ -21,6 +21,12 @@ static bool positive(real x)
     return x > 0 && lobj_real_is_finite(x);
 }
 
+/* A dimension that may be zero (capsule half-height). */
+static bool non_negative(real x)
+{
+    return x >= 0 && lobj_real_is_finite(x);
+}
+
 /* Fills in the inverses and applies the §8 check on the computed result:
  * mass positive and finite, inv_mass and every entry of inertia and
  * inv_inertia finite. Checking the computed inverses (not a determinant)
@@ -82,6 +88,25 @@ static lobj_mass_props box_mass(const lobj_box *b, real density, lobj_result *er
     return finish(m, lobj_vec3_zero(), &inertia, err);
 }
 
+/* Cylinder part plus two hemispheres. Each hemisphere has its center of
+ * mass 3r/8 from its flat face, so about the capsule center the two
+ * together add ms (2r^2/5 + h^2 + 3hr/4) to the transverse axes. */
+static lobj_mass_props capsule_mass(const lobj_capsule *c, real density,
+                                    lobj_result *err)
+{
+    real r = c->radius, h = c->half_height;
+    if (!positive(r) || !non_negative(h))
+        return invalid(err);
+    real rr = r * r;
+    real mc = density * LOBJ_PI * rr * 2 * h;           /* cylinder */
+    real ms = density * (real)4 / 3 * LOBJ_PI * rr * r; /* both caps */
+    real iy = mc * rr / 2 + ms * (real)2 / 5 * rr;
+    real ixz = mc * (rr / 4 + h * h / 3) +
+               ms * ((real)2 / 5 * rr + h * h + (real)3 / 4 * h * r);
+    lobj_mat3 inertia = lobj_mat3_diag(lobj_vec3_make(ixz, iy, ixz));
+    return finish(mc + ms, lobj_vec3_zero(), &inertia, err);
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
@@ -95,6 +120,7 @@ lobj_mass_props lobj_mass_props_from_shape(const lobj_shape *s, real density,
     switch (s->type) {
     case LOBJ_SHAPE_SPHERE: return sphere_mass(&s->sphere, density, err);
     case LOBJ_SHAPE_BOX:    return box_mass(&s->box, density, err);
+    case LOBJ_SHAPE_CAPSULE: return capsule_mass(&s->capsule, density, err);
     default:                return invalid(err); /* none, plane, mesh, ... */
     }
 }

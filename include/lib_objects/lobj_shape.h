@@ -32,7 +32,7 @@ typedef enum {
     LOBJ_SHAPE_NONE = 0,    /**< Empty; a zero-initialized lobj_shape. */
     LOBJ_SHAPE_SPHERE,      /**< lobj_shape::sphere. */
     LOBJ_SHAPE_BOX,         /**< lobj_shape::box. */
-    LOBJ_SHAPE_CAPSULE,     /**< Reserved for the capsule shape. */
+    LOBJ_SHAPE_CAPSULE,     /**< lobj_shape::capsule. */
     LOBJ_SHAPE_CYLINDER,    /**< Reserved for the cylinder shape. */
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
     LOBJ_SHAPE_CONVEX_HULL, /**< Reserved for the convex hull shape. */
@@ -52,6 +52,18 @@ typedef struct {
 } lobj_box;
 
 /**
+ * @brief Capsule along local Y, centered on the origin.
+ *
+ * A cylinder of length `2 * half_height` capped by two hemispheres, so its
+ * total height is `2 * (half_height + radius)`. A half_height of 0 is a
+ * sphere.
+ */
+typedef struct {
+    real radius;      /**< Radius of the cylinder and caps; must be > 0. */
+    real half_height; /**< Half the length of the cylinder part; >= 0. */
+} lobj_capsule;
+
+/**
  * @brief A shape: a type tag and the matching data.
  *
  * Zero-initializing gives LOBJ_SHAPE_NONE. Copying the struct makes a
@@ -62,6 +74,7 @@ typedef struct {
     union {
         lobj_sphere sphere; /**< Valid when type is LOBJ_SHAPE_SPHERE. */
         lobj_box    box;    /**< Valid when type is LOBJ_SHAPE_BOX. */
+        lobj_capsule capsule; /**< Valid when type is LOBJ_SHAPE_CAPSULE. */
     };
 } lobj_shape;
 
@@ -99,6 +112,16 @@ static inline lobj_shape lobj_shape_box(lobj_vec3 half_extents)
     lobj_shape s = lobj_shape_none();
     s.type = LOBJ_SHAPE_BOX;
     s.box.half_extents = half_extents;
+    return s;
+}
+
+/** Capsule along local Y; see lobj_capsule. */
+static inline lobj_shape lobj_shape_capsule(real radius, real half_height)
+{
+    lobj_shape s = lobj_shape_none();
+    s.type = LOBJ_SHAPE_CAPSULE;
+    s.capsule.radius = radius;
+    s.capsule.half_height = half_height;
     return s;
 }
 
