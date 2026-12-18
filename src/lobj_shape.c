@@ -144,6 +144,7 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
     case LOBJ_SHAPE_CYLINDER: return cylinder_local_aabb(&s->cylinder);
     case LOBJ_SHAPE_CONVEX_HULL: return s->hull->aabb;
     case LOBJ_SHAPE_MESH:        return s->mesh->aabb;
+    case LOBJ_SHAPE_COMPOUND:    return s->compound->aabb;
     default:                return lobj_aabb_empty();
     }
 }
@@ -167,6 +168,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
         return lobj__points_world_aabb(s->hull->vertices, s->hull->vertex_count, t);
     case LOBJ_SHAPE_MESH:
         return lobj__points_world_aabb(s->mesh->vertices, s->mesh->vertex_count, t);
+    case LOBJ_SHAPE_COMPOUND:
+        return lobj__compound_world_aabb(s->compound, t);
     default:
         return lobj_aabb_empty();
     }
@@ -193,6 +196,8 @@ real lobj_shape_volume(const lobj_shape *s)
     }
     case LOBJ_SHAPE_CONVEX_HULL:
         return s->hull->volume;
+    case LOBJ_SHAPE_COMPOUND:
+        return s->compound->volume;
     default:
         return 0;
     }
@@ -210,6 +215,8 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
     case LOBJ_SHAPE_MESH:
         /* The support of a mesh is that of its convex hull: a vertex. */
         return lobj__points_support(s->mesh->vertices, s->mesh->vertex_count, dir);
+    case LOBJ_SHAPE_COMPOUND:
+        return lobj__compound_support(s->compound, dir);
     default:                return lobj_vec3_zero();
     }
 }
@@ -221,6 +228,7 @@ lobj__object *lobj__shape_object(const lobj_shape *s)
     switch (s->type) {
     case LOBJ_SHAPE_CONVEX_HULL: return &s->hull->base;
     case LOBJ_SHAPE_MESH:        return &s->mesh->base;
+    case LOBJ_SHAPE_COMPOUND:    return &s->compound->base;
     default:                     return NULL;
     }
 }
@@ -230,6 +238,7 @@ static void destroy(lobj_shape *s)
     switch (s->type) {
     case LOBJ_SHAPE_CONVEX_HULL: lobj__hull_destroy(s->hull); break;
     case LOBJ_SHAPE_MESH:        lobj__mesh_destroy(s->mesh); break;
+    case LOBJ_SHAPE_COMPOUND:    lobj__compound_destroy(s->compound); break;
     default:                     break;
     }
 }

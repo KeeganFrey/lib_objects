@@ -14,6 +14,7 @@ option(LOBJ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(LOBJ_BUILD_TESTS "Build the lib_objects tests" ON)
 
 add_library(lib_objects
+    src/lobj_compound.c
     src/lobj_ctx.c
     src/lobj_hull.c
     src/lobj_mass.c

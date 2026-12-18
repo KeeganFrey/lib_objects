@@ -40,7 +40,7 @@ typedef enum {
     LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
     LOBJ_SHAPE_CONVEX_HULL, /**< lobj_shape::hull. */
     LOBJ_SHAPE_MESH,        /**< lobj_shape::mesh. */
-    LOBJ_SHAPE_COMPOUND,    /**< Reserved for the compound shape. */
+    LOBJ_SHAPE_COMPOUND,    /**< lobj_shape::compound. */
     LOBJ_SHAPE_COUNT        /**< Number of shape types; not a shape. */
 } lobj_shape_type;
 
@@ -92,6 +92,14 @@ typedef struct lobj_convex_hull lobj_convex_hull;
 typedef struct lobj_mesh lobj_mesh;
 
 /**
+ * @brief Compound of child shapes (opaque, heap-owned, refcounted).
+ *
+ * Created in one call with lobj_compound_create() and immutable afterwards
+ * (§9.3). Holds its own reference to each child.
+ */
+typedef struct lobj_compound lobj_compound;
+
+/**
  * @brief A shape: a type tag and the matching data.
  *
  * Zero-initializing gives LOBJ_SHAPE_NONE. Copying the struct makes a
@@ -106,6 +114,7 @@ typedef struct {
         lobj_cylinder cylinder; /**< Valid when type is LOBJ_SHAPE_CYLINDER. */
         lobj_convex_hull *hull; /**< Valid when type is LOBJ_SHAPE_CONVEX_HULL. */
         lobj_mesh *mesh;        /**< Valid when type is LOBJ_SHAPE_MESH. */
+        lobj_compound *compound; /**< Valid when type is LOBJ_SHAPE_COMPOUND. */
     };
 } lobj_shape;
 
@@ -251,6 +260,54 @@ const uint32_t  *lobj_mesh_indices(const lobj_mesh *m);
 /** @} */
 
 /* ------------------------------------------------------------------------ */
+/** @name Compounds (§9.3)
+ *  @{ */
+
+/** A child of a compound and its placement. */
+typedef struct {
+    lobj_shape     shape; /**< Borrowed: the compound takes its own reference. */
+    lobj_transform local; /**< Child placement in the compound's local space. */
+} lobj_compound_child;
+
+/**
+ * @brief Creates a compound from an array of children.
+ *
+ * The compound calls lobj_shape_ref() on each child, so it holds its own
+ * reference alongside the caller's. The caller keeps its references and
+ * releases them as usual, before or after the compound (§9.3). A child may
+ * itself be a compound. Each child rotation is normalized when stored.
+ *
+ * Overlapping children are not merged: the volume and mass of the overlap
+ * are counted once for each child.
+ *
+ * @param lobj      Context; its allocator is used for the compound.
+ * @param children  Array of count children.
+ * @param count     Number of children; must be > 0.
+ * @param[out] out  The new shape (refcount 1, owned by the caller). Set to
+ *                  LOBJ_SHAPE_NONE on failure, in which case no child
+ *                  reference is taken.
+ * @param[out] err  Always written. Must not be NULL.
+ *                  - LOBJ_OK on success.
+ *                  - LOBJ_ERR_INVALID_ARG if count is 0, children is NULL,
+ *                    a child is LOBJ_SHAPE_NONE, a plane or an unknown type,
+ *                    a heap-owned child was created with a different
+ *                    context, or a child transform is invalid: its position
+ *                    must be finite and its rotation a finite, non-zero
+ *                    quaternion (a zero-initialized transform is rejected).
+ *                  - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
+ */
+void lobj_compound_create(lobj_ctx *lobj, const lobj_compound_child *children,
+                          size_t count, lobj_shape *out, lobj_result *err);
+
+/** Number of children. */
+size_t                     lobj_compound_child_count(const lobj_compound *c);
+/** The children, with normalized rotations; lobj_compound_child_count() of
+ *  them. Their shapes are borrowed from the compound. */
+const lobj_compound_child *lobj_compound_children(const lobj_compound *c);
+
+/** @} */
+
+/* ------------------------------------------------------------------------ */
 /** @name Queries (§6.3)
  *  Pure functions: no context, no allocation, no side effects. Results for a
  *  shape with invalid dimensions (such as a negative radius) are
@@ -279,7 +336,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t);
 /**
  * @brief Volume of s in cubic meters.
  * @return The volume, or 0 for a triangle mesh (which need not be closed),
- *         LOBJ_SHAPE_NONE or an unknown type.
+ *         LOBJ_SHAPE_NONE or an unknown type. For a compound, the sum of
+ *         its children's volumes (overlaps are counted more than once).
  */
 real      lobj_shape_volume(const lobj_shape *s);
 

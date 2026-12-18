@@ -149,6 +149,20 @@ struct lobj_mesh {
 
 void lobj__mesh_destroy(lobj_mesh *m);
 
+/* Compound. One block: this struct, then the children. Each child shape is
+ * a reference owned by the compound. Immutable after creation. */
+struct lobj_compound {
+    lobj__object         base;
+    size_t               count;
+    lobj_compound_child *children; /* count, rotations normalized */
+    lobj_aabb            aabb;     /* local */
+    real                 volume;   /* sum of the children's volumes */
+};
+
+void lobj__compound_destroy(lobj_compound *c);
+lobj_aabb lobj__compound_world_aabb(const lobj_compound *c, const lobj_transform *t);
+lobj_vec3 lobj__compound_support(const lobj_compound *c, lobj_vec3 dir);
+
 /* Support point of a set of points: the first point with the largest dot
  * product with dir. count must be > 0. */
 lobj_vec3 lobj__points_support(const lobj_vec3 *points, size_t count, lobj_vec3 dir);
