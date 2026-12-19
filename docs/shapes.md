@@ -15,7 +15,7 @@ lobj_shape.h, lobj_mass.h, lobj_material.h and lobj_obj.h (in
 (needs Doxygen):
 
 ```sh
-cmake --build build --target docs   # output: build/docs/html/index.html
+cmake --build build --target lobj_docs   # output: build/docs/html/index.html
 ```
 
 ---

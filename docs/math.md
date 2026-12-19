@@ -14,7 +14,7 @@ lobj_math.h (in `include/lib_objects/`); this page does not repeat that
 list. To browse it as HTML, build the `docs` target (needs Doxygen):
 
 ```sh
-cmake --build build --target docs   # output: build/docs/html/index.html
+cmake --build build --target lobj_docs   # output: build/docs/html/index.html
 ```
 
 ---

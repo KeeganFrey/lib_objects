@@ -10,8 +10,19 @@ if(NOT WIN32)
     set(CMAKE_EXECUTABLE_SUFFIX ".x")
 endif()
 
+# True when this is the project being built, false when another project
+# pulls lib_objects in with add_subdirectory() (e.g. as a git submodule).
+# Same as PROJECT_IS_TOP_LEVEL, which needs CMake 3.21.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(LOBJ_IS_TOP_LEVEL ON)
+else()
+    set(LOBJ_IS_TOP_LEVEL OFF)
+endif()
+
 option(LOBJ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-option(LOBJ_BUILD_TESTS "Build the lib_objects tests" ON)
+# Tests are built by default only when lib_objects is the top-level project,
+# so a project that includes it does not build and run them too.
+option(LOBJ_BUILD_TESTS "Build the lib_objects tests" ${LOBJ_IS_TOP_LEVEL})
 
 add_library(lib_objects
     src/lobj_compound.c
@@ -22,6 +33,9 @@ add_library(lib_objects
     src/lobj_obj.c
     src/lobj_shape.c
 )
+# Namespaced name for consumers; it also matches what an installed package
+# found with find_package() would provide.
+add_library(lib_objects::lib_objects ALIAS lib_objects)
 target_include_directories(lib_objects
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -58,7 +72,7 @@ endif()
 
 # API reference from the Doxygen comments in the public headers. Optional:
 # the target only exists when Doxygen is installed, and is not part of ALL.
-#   cmake --build <dir> --target docs   ->   <dir>/docs/html/index.html
+#   cmake --build <dir> --target lobj_docs   ->   <dir>/docs/html/index.html
 find_package(Doxygen QUIET)
 if(DOXYGEN_FOUND)
     set(DOXYGEN_PROJECT_NAME "lib_objects")
@@ -75,7 +89,7 @@ if(DOXYGEN_FOUND)
     endif()
     set(DOXYGEN_STRIP_FROM_PATH ${CMAKE_CURRENT_SOURCE_DIR}/include)
     set(DOXYGEN_USE_MDFILE_AS_MAINPAGE ${CMAKE_CURRENT_SOURCE_DIR}/docs/math.md)
-    doxygen_add_docs(docs
+    doxygen_add_docs(lobj_docs
         ${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects
         ${CMAKE_CURRENT_SOURCE_DIR}/docs/math.md
         ${CMAKE_CURRENT_SOURCE_DIR}/docs/shapes.md
