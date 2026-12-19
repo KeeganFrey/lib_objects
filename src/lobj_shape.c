@@ -133,6 +133,63 @@ static lobj_vec3 cylinder_support(const lobj_cylinder *c, lobj_vec3 dir)
     return p;
 }
 
+/* ---- plane (half-space dot(n, p) <= d) --------------------------------- */
+
+/* Box of the half-space with normal n and offset d: infinite, except along
+ * an axis that n lies exactly on, where the side n points to is bounded. */
+static lobj_aabb halfspace_aabb(lobj_vec3 n, real d)
+{
+    const real inf = (real)INFINITY;
+    lobj_aabb b = lobj_aabb_make(lobj_vec3_splat(-inf), lobj_vec3_splat(inf));
+    real c[3] = { n.x, n.y, n.z };
+    real *mn[3] = { &b.min.x, &b.min.y, &b.min.z };
+    real *mx[3] = { &b.max.x, &b.max.y, &b.max.z };
+    for (int i = 0; i < 3; i++) {
+        if (c[i] != 0 && c[(i + 1) % 3] == 0 && c[(i + 2) % 3] == 0) {
+            /* c_i * x_i <= d */
+            real bound = d / c[i];
+            if (c[i] > 0)
+                *mx[i] = bound;
+            else
+                *mn[i] = bound;
+        }
+    }
+    return b;
+}
+
+static lobj_aabb plane_world_aabb(const lobj_plane *pl, const lobj_transform *t)
+{
+    /* Placed plane: normal R n, through the placed point t(d n). */
+    lobj_vec3 n = lobj_transform_direction(t, pl->normal);
+    lobj_vec3 p = lobj_transform_point(t, lobj_vec3_scale(pl->normal, pl->offset));
+    return halfspace_aabb(n, lobj_vec3_dot(n, p));
+}
+
+/* inf * sign(x) per component, or base where x is 0. */
+static real toward(real x, real base)
+{
+    return x > 0 ? (real)INFINITY : x < 0 ? -(real)INFINITY : base;
+}
+
+static lobj_vec3 plane_support(const lobj_plane *pl, lobj_vec3 dir)
+{
+    lobj_vec3 n = pl->normal;
+    lobj_vec3 base = lobj_vec3_scale(n, pl->offset);
+    real along = lobj_vec3_dot(dir, n);
+    lobj_vec3 in_plane = lobj_vec3_sub(dir, lobj_vec3_scale(n, along));
+    /* Treat dir as the normal when its sideways part is only rounding. */
+    const real eps = (real)(sizeof(real) == sizeof(float) ? 1e-6 : 1e-14);
+    bool sideways = lobj_vec3_length_sq(in_plane) > eps * eps * lobj_vec3_length_sq(dir);
+    lobj_vec3 u;
+    if (along > 0 && !sideways)
+        return base;            /* every boundary point is as far: the nearest */
+    else if (along > 0 || (along == 0 && sideways))
+        u = in_plane;           /* slide along the boundary */
+    else
+        u = dir;                /* into the solid, without end (or dir is 0) */
+    return lobj_vec3_make(toward(u.x, base.x), toward(u.y, base.y), toward(u.z, base.z));
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
@@ -142,6 +199,7 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s)
     case LOBJ_SHAPE_BOX:    return box_local_aabb(&s->box);
     case LOBJ_SHAPE_CAPSULE: return capsule_local_aabb(&s->capsule);
     case LOBJ_SHAPE_CYLINDER: return cylinder_local_aabb(&s->cylinder);
+    case LOBJ_SHAPE_PLANE:  return halfspace_aabb(s->plane.normal, s->plane.offset);
     case LOBJ_SHAPE_CONVEX_HULL: return s->hull->aabb;
     case LOBJ_SHAPE_MESH:        return s->mesh->aabb;
     case LOBJ_SHAPE_COMPOUND:    return s->compound->aabb;
@@ -164,6 +222,8 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t)
         return capsule_world_aabb(&s->capsule, t);
     case LOBJ_SHAPE_CYLINDER:
         return cylinder_world_aabb(&s->cylinder, t);
+    case LOBJ_SHAPE_PLANE:
+        return plane_world_aabb(&s->plane, t);
     case LOBJ_SHAPE_CONVEX_HULL:
         return lobj__points_world_aabb(s->hull->vertices, s->hull->vertex_count, t);
     case LOBJ_SHAPE_MESH:
@@ -196,6 +256,8 @@ real lobj_shape_volume(const lobj_shape *s)
         double r = s->cylinder.radius, h = s->cylinder.half_height;
         return lobj__real_from_double(LOBJ_PI_D * r * r * 2 * h);
     }
+    case LOBJ_SHAPE_PLANE:
+        return (real)INFINITY; /* the half-space behind it */
     case LOBJ_SHAPE_CONVEX_HULL:
         return s->hull->volume;
     case LOBJ_SHAPE_COMPOUND:
@@ -212,6 +274,7 @@ lobj_vec3 lobj_shape_support(const lobj_shape *s, lobj_vec3 dir)
     case LOBJ_SHAPE_BOX:    return box_support(&s->box, dir);
     case LOBJ_SHAPE_CAPSULE: return capsule_support(&s->capsule, dir);
     case LOBJ_SHAPE_CYLINDER: return cylinder_support(&s->cylinder, dir);
+    case LOBJ_SHAPE_PLANE:  return plane_support(&s->plane, dir);
     case LOBJ_SHAPE_CONVEX_HULL:
         return lobj__points_support(s->hull->vertices, s->hull->vertex_count, dir);
     case LOBJ_SHAPE_MESH:

@@ -1,6 +1,6 @@
 # lib_objects — Design Note
 
-**Status:** Draft v0.4 — context, refcounting and thread safety
+**Status:** Draft v0.5 — planes, mesh material slots, MTL files, versioning
 **Language:** C
 **Target:** Library for handling object geometry and properties
 
@@ -39,7 +39,8 @@ simulation:
 - Broad phase / spatial partitioning
 - Constraint solving, integration, time stepping
 - Rendering
-- Non-OBJ files (glTF, etc.)
+- File formats other than OBJ and the MTL files it refers to (glTF, etc.)
+- Loading images: texture file names are passed on, never opened (§7.1)
 - Soft bodies, fluids, cloth
 - Transforms and dynamic characteristics of the objects will be in other libraries
 
@@ -273,10 +274,10 @@ typedef struct {
 | Capsule      | radius, half-height (along local Y)     | fixed    | 1     |
 | Cylinder     | radius, half-height                     | fixed    | 2     |
 | Convex hull  | vertices (+ faces/edges for collision)  | variable | 2     |
-| Triangle mesh| vertices, indices (static only); optional UVs and normals with per-corner indices | variable | 3     |
-|.obj file load| mesh that loads using a .obj input, keeping `vt` and `vn` | variable | 3     |
+| Triangle mesh| vertices, indices (static only); optional UVs and normals with per-corner indices, optional material slots per triangle | variable | 3     |
+|.obj file load| mesh that loads using a .obj input, keeping `vt`, `vn` and `usemtl` | variable | 3     |
 | Compound     | list of (child shape, local transform)  | variable | 4     |
-| Plane        | normal, offset (infinite, static only)  | fixed    | ?     |
+| Plane        | normal, offset (half-space, infinite, static only) | fixed | 5 |
 
 ### 6.2 Representation
 
@@ -300,7 +301,7 @@ typedef struct { real radius; }					lobj_sphere;
 typedef struct { lobj_vec3 half_extents; }			lobj_box;
 typedef struct { real radius, half_height; }		lobj_capsule;
 typedef struct { real radius, half_height; }		lobj_cylinder;
-/* Points p with dot(normal, p) == offset; normal is unit length. */
+/* Half-space dot(normal, p) <= offset (see §6.4); normal is unit length. */
 typedef struct { lobj_vec3 normal; real offset; }	lobj_plane;
 /* Opaque, heap-owned, refcounted (§9.2): */
 typedef struct lobj_convex_hull lobj_convex_hull;
@@ -335,6 +336,33 @@ The **support function** (furthest point in a direction) is included now
 because it's trivial for primitive shapes and is the key building block for
 collision detection (GJK/EPA) in the engine.
 
+### 6.4 Planes (phase 5)
+
+A plane is the **half-space** `dot(normal, p) <= offset`: the solid is
+behind the plane and the normal points out of it, like a hull's face
+normals. A ground plane is `lobj_shape_plane((0, 1, 0), 0)`.
+
+A half-space rather than a bare surface, because that is what a physics
+engine needs from a ground or wall: an object that tunnels a little way
+through it is still inside and gets pushed back out. The renderer only
+needs the boundary, which is the same either way.
+
+Being unbounded, a plane is **static only** and fits poorly into queries
+written for finite shapes. Each query still has a defined answer:
+
+| Query        | Plane                                                                 |
+|--------------|-----------------------------------------------------------------------|
+| Volume       | +infinity (the half-space)                                            |
+| Local AABB   | Infinite on every side, except along an axis that the normal lies exactly on, where the side the normal points to is bounded by `offset` |
+| World AABB   | The same, for the placed normal and offset                           |
+| Support      | `offset * normal` when the direction is the normal (within rounding); otherwise ±infinity in the coordinates the half-space runs off to |
+| Mass         | Rejected: `lobj_mass_props_static()` (§8)                             |
+| Compound     | Rejected as a child: a compound's bounds and mass must be finite      |
+
+GJK and EPA cannot use an infinite support point, so the physics engine is
+expected to test planes against other shapes itself (a plane test is a
+single support query on the other shape along `-normal`).
+
 ---
 
 ## 7. Materials
@@ -355,16 +383,45 @@ typedef struct {
 
 /* Color will be used if texture is NULL */
 typedef struct {
-	lobj_vec4 color;          /* rgba */
-	/* Not sure on this one at the moment. This will likely need to be loaded
-	 * from a file.
-	 */
-	void *texture;
+	lobj_vec4 color;          /* linear rgba */
+	void *texture;            /* renderer-owned handle, see below */
 } lobj_render_material;
 
 ```
 Test files will have access to preset materials. If required, these may be
 changed to allow per triangle values of friction.
+
+**The texture handle belongs to the renderer.** This library stores the
+pointer and never reads, copies, frees or compares what it points at. The
+renderer defines the handle type, creates and destroys the texture, and
+decides how it combines with `color`. Whoever creates a texture keeps it
+alive while any material pointing at it may still be drawn. A material is a
+plain value: copying it copies the pointer, not the texture.
+
+### 7.1 Material slots and MTL files
+
+One OBJ file often uses several materials (`usemtl`), so a mesh can carry
+**material slots**: a list of names and one slot index per triangle
+(`lobj_mesh_desc`, `LOBJ_MESH_NO_INDEX` for none). Slots are per triangle,
+not per corner, because a material changes between faces, never within one.
+Like UVs and normals, slots never affect the queries or mass properties.
+
+The names are only identifiers. What they mean comes from an **MTL
+library** (`lobj_mtl.h`): an immutable, heap-owned list of named materials,
+each with a diffuse color (`Kd`, with `d`/`Tr` as alpha) and the file name
+of its diffuse texture (`map_Kd`). It is created and destroyed rather than
+reference counted, because nothing shares it the way compounds share
+shapes. `lobj_mesh_load_obj_with_mtl()` loads an OBJ file and every MTL file
+it names into one library, and `lobj_mtl_find()` maps a slot name to its
+material.
+
+The texture is a **file name, not an image**: decoding images is a
+renderer's job (lib_render uses stb_image), so this library never opens it.
+Other MTL properties (specular, ambient, bump maps, ...) are ignored until
+something needs them.
+
+Physical materials per triangle (friction that varies across a mesh) are
+not part of this; the slots could be used for it later.
 
 ---
 
@@ -592,7 +649,9 @@ lib_objects/
 │   ├── lobj_shape.h       shapes, hulls, meshes, compounds
 │   ├── lobj_material.h    header-only
 │   ├── lobj_mass.h
-│   └── lobj_obj.h         OBJ loading
+│   ├── lobj_obj.h         OBJ loading
+│   ├── lobj_mtl.h         MTL material libraries
+│   └── lobj_version.h     version macros (the one place it is written)
 ├── src/                   implementation (.c)
 ├── tests/                 unit tests
 ├── examples/
@@ -605,6 +664,18 @@ lib_objects/
 
 **Build system:** the library, tests and examples are built with **CMake**. It
 works with Visual Studio, MinGW, Linux and macOS, and integrates with VS Code.
+
+**Use as a subproject.** Other libraries (lib_render, lib_physics) include
+lib_objects as a git submodule with `add_subdirectory()` and link
+`lib_objects::lib_objects`. Built that way, its tests are off by default
+(`LOBJ_BUILD_TESTS` defaults to on only for a top-level build) and its
+Doxygen target is `lobj_docs`, so it takes no common target names.
+
+**Version.** `lobj_version.h` holds `LOBJ_VERSION_MAJOR/MINOR/PATCH`, and
+CMake reads it for `project(... VERSION)`, so the number is written once. A
+consumer can check it with `#if LOBJ_VERSION < LOBJ_MAKE_VERSION(...)`.
+While the major version is 0, the minor version goes up whenever the API
+changes in a way that can break callers.
 
 **Tests** live in `tests/`, one test file per module (for example
 `tests/test_shape.c`), and are built and run through CMake's `ctest`. Test-only
@@ -653,9 +724,11 @@ Milestones M1–M4 match the **Phase** column of the shape table in §6.1.
    creation, queried through functions), OBJ file loading into meshes.
 5. **M4 — Compounds (phase 4):** compound shapes, mass properties via the
    parallel-axis theorem.
-6. **Then:** the physics and rendering engines build on top of M1/M2.
-
-The plane shape has no phase yet.
+6. **M5 — Render data and planes (phase 5):** UVs and normals on meshes,
+   material slots from `usemtl`, MTL libraries, the renderer-owned texture
+   contract, the plane shape, version macros. Done as lib_objects 0.2.0,
+   before work on lib_render starts.
+7. **Then:** the physics and rendering engines build on top of M1–M5.
 
 ---
 
@@ -681,5 +754,9 @@ The plane shape has no phase yet.
 | D16 | Shared shape data         | Library-managed refcount: `lobj_shape_ref` / `lobj_shape_unref` | §9.2 |
 | D19 | Context type              | `lobj_ctx`, passed as `lobj_ctx *lobj`                    | §4   |
 | D20 | Threads                   | Contexts and shapes shareable; atomic counters only       | §4.5 |
-| D17 | Build system              | CMake                                                     | §10  |
+| D17 | Build system              | CMake; usable as a subproject                             | §10  |
+| D21 | Plane                     | Half-space `dot(n, p) <= offset`, static only, phase 5    | §6.4 |
+| D22 | Texture handle            | Owned and defined by the renderer; stored, never read     | §7   |
+| D23 | Mesh materials            | Named slots, one per triangle; MTL libraries map names to colors and texture file names | §7.1 |
+| D24 | Version                   | `lobj_version.h`, read by CMake                           | §10  |
 | D18 | Test framework            | **Open** — suggested: single-header (utest.h / greatest)  | §10  |

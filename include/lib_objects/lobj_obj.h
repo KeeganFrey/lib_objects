@@ -7,8 +7,15 @@
  * triangle fan, which is correct for convex polygons. Texture coordinates
  * and normals are kept on the mesh with their own per-corner indices (see
  * lobj_mesh_desc), so a position is never duplicated because of them.
- * Groups, objects, smoothing groups and materials are accepted and ignored,
- * as is any other statement. All objects in the file go into one mesh.
+ *
+ * `usemtl name` gives the faces after it a material slot (see
+ * lobj_mesh_desc): each distinct name becomes one slot, in the order the
+ * names first appear, and faces before the first `usemtl` have no slot. The
+ * name is the rest of the line, trimmed. `mtllib` names the MTL files that
+ * define those materials; lobj_mesh_load_obj_with_mtl() reads them.
+ *
+ * Groups, objects, smoothing groups and any other statement are accepted
+ * and ignored. All objects in the file go into one mesh.
  *
  * Numbers are parsed without the C locale, so a program that has called
  * setlocale() still reads `1.5` correctly. Line continuations (a
@@ -20,6 +27,7 @@
 #include <stddef.h>
 
 #include "lib_objects/lobj_ctx.h"
+#include "lib_objects/lobj_mtl.h"
 #include "lib_objects/lobj_result.h"
 #include "lib_objects/lobj_shape.h"
 
@@ -60,7 +68,8 @@ extern "C" {
  *                 - LOBJ_ERR_PARSE if a `v`, `vt`, `vn` or `f` statement
  *                   is malformed, a coordinate is not a finite `real`, an
  *                   index is 0 or refers to a vertex, texture coordinate or
- *                   normal that does not exist, or the text has no faces.
+ *                   normal that does not exist, a `usemtl` has no name, or
+ *                   the text has no faces.
  *                 - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
  */
 void lobj_mesh_parse_obj(lobj_ctx *lobj, const char *text, size_t length,
@@ -81,6 +90,38 @@ void lobj_mesh_parse_obj(lobj_ctx *lobj, const char *text, size_t length,
  */
 void lobj_mesh_load_obj(lobj_ctx *lobj, const char *path, lobj_shape *out,
                         lobj_result *err);
+
+/**
+ * @brief Loads an OBJ file and the MTL files it names.
+ *
+ * Loads the mesh like lobj_mesh_load_obj(), then reads every file named by
+ * the OBJ's `mtllib` statements, relative to the directory of path, into
+ * one material library (see lobj_mtl.h). Look up a mesh's material slots
+ * in it by name:
+ *
+ * @code
+ * for (size_t i = 0; i < lobj_mesh_material_count(mesh.mesh); i++) {
+ *     const lobj_mtl_material *m =
+ *         lobj_mtl_find(mtl, lobj_mesh_material_name(mesh.mesh, i));
+ *     // m is NULL if no MTL file defines that name
+ * }
+ * @endcode
+ *
+ * If two files define the same name, the first file listed wins. An OBJ
+ * file without `mtllib` gives a library with no materials.
+ *
+ * @param lobj     Context.
+ * @param path     OBJ file name, passed to fopen().
+ * @param[out] out The new mesh. Set to LOBJ_SHAPE_NONE on failure.
+ * @param[out] mtl The new library, owned by the caller and freed with
+ *                 lobj_mtl_destroy(). Set to NULL on failure.
+ * @param[out] err Always written. Must not be NULL. As for
+ *                 lobj_mesh_load_obj() and lobj_mtl_parse(); LOBJ_ERR_IO
+ *                 also when a named MTL file cannot be opened or read.
+ *                 Nothing is returned unless both files load.
+ */
+void lobj_mesh_load_obj_with_mtl(lobj_ctx *lobj, const char *path, lobj_shape *out,
+                                 lobj_mtl **mtl, lobj_result *err);
 
 /** @} */
 

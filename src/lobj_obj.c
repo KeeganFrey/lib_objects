@@ -1,15 +1,10 @@
-/* Wavefront OBJ loading (design note §6.1, phase 3). */
-#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
-#define _CRT_SECURE_NO_WARNINGS /* fopen is fine here */
-#endif
-
+/* Wavefront OBJ loading (design note §6.1, phase 3; materials §7.1). */
 #include "lobj_internal.h"
 
+#include "lib_objects/lobj_mtl.h"
 #include "lib_objects/lobj_obj.h"
 
 #include <assert.h>
-#include <math.h>
-#include <stdio.h>
 
 /* One face corner: 0-based position, UV and normal indices. A missing UV
  * or normal is LOBJ_MESH_NO_INDEX. */
@@ -30,95 +25,20 @@ typedef struct {
     size_t      nidx, cap_idx, cap_uv_idx, cap_n_idx;
     obj_corner *poly; /* corners of the current face */
     size_t      cap_poly;
+    /* Material slots from usemtl: names as offsets into slot_pool. */
+    char       *slot_pool;
+    size_t      slot_pool_len, cap_slot_pool;
+    size_t     *slots;
+    size_t      nslots, cap_slots;
+    uint32_t    cur_slot;        /* LOBJ_MESH_NO_INDEX before any usemtl */
+    uint32_t   *tri_slot;        /* one per triangle (nidx / 3) */
+    size_t      cap_tri_slot;
+    /* mtllib file names, each NUL-terminated, back to back. */
+    char       *libs;
+    size_t      libs_len, cap_libs, nlibs;
 } obj_parser;
 
-static bool is_space(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-/* Next whitespace-separated token in [*p, end); false at the end. */
-static bool next_token(const char **p, const char *end, const char **tok, size_t *len)
-{
-    const char *s = *p;
-    while (s < end && is_space(*s))
-        s++;
-    if (s == end)
-        return false;
-    const char *e = s;
-    while (e < end && !is_space(*e))
-        e++;
-    *tok = s;
-    *len = (size_t)(e - s);
-    *p = e;
-    return true;
-}
-
-static bool token_is(const char *tok, size_t len, const char *word)
-{
-    size_t n = strlen(word);
-    return len == n && memcmp(tok, word, n) == 0;
-}
-
-/* Decimal number: [+-] digits [. digits] [(e|E) [+-] digits], at least one
- * mantissa digit. Locale-independent. Up to 19 significant digits are
- * kept, which is more than double precision needs. */
-static bool parse_number(const char *s, size_t len, double *out)
-{
-    const char *e = s + len;
-    bool neg = false;
-    if (s < e && (*s == '+' || *s == '-'))
-        neg = *s++ == '-';
-    uint64_t mant = 0;
-    int digits = 0, exp10 = 0;
-    bool any = false;
-    for (; s < e && is_digit(*s); s++, any = true) {
-        if (digits < 19) {
-            mant = mant * 10 + (uint64_t)(*s - '0');
-            if (mant)
-                digits++;
-        } else {
-            exp10++;
-        }
-    }
-    if (s < e && *s == '.') {
-        for (s++; s < e && is_digit(*s); s++, any = true) {
-            if (digits < 19) {
-                mant = mant * 10 + (uint64_t)(*s - '0');
-                if (mant)
-                    digits++;
-                exp10--;
-            }
-        }
-    }
-    if (!any)
-        return false;
-    if (s < e && (*s == 'e' || *s == 'E')) {
-        s++;
-        bool eneg = false;
-        if (s < e && (*s == '+' || *s == '-'))
-            eneg = *s++ == '-';
-        if (s == e || !is_digit(*s))
-            return false;
-        int x = 0;
-        for (; s < e && is_digit(*s); s++)
-            if (x < 100000)
-                x = x * 10 + (*s - '0');
-        exp10 += eneg ? -x : x;
-    }
-    if (s != e)
-        return false;
-    double v = (double)mant;
-    if (mant != 0 && exp10 != 0) {
-        /* Split very negative exponents so 10^exp10 does not underflow
-         * before the mantissa is applied. */
-        if (exp10 < -300) {
-            v *= 1e-300;
-            exp10 += 300;
-        }
-        v *= pow(10.0, exp10);
-    }
-    *out = neg ? -v : v;
-    return true;
-}
 
 /* One index field of a vertex reference, s to e: an optional '-' and at
  * least one digit, not 0. Resolves it to a 0-based index into an array that
@@ -182,34 +102,10 @@ static bool parse_corner(const obj_parser *ps, const char *s, size_t len,
     return parse_ref(s, e, ps->nverts, &out->v);
 }
 
-/* `count` coordinates into c. The first `required` must be present; the
- * rest default to 0. Anything after them is ignored. */
-static lobj_result parse_coords(const char *p, const char *end, real *c, int count,
-                                int required)
-{
-    for (int k = 0; k < count; k++) {
-        const char *tok;
-        size_t len;
-        double d;
-        if (!next_token(&p, end, &tok, &len)) {
-            if (k < required)
-                return LOBJ_ERR_PARSE;
-            c[k] = 0;
-            continue;
-        }
-        if (!parse_number(tok, len, &d))
-            return LOBJ_ERR_PARSE;
-        c[k] = lobj__real_from_double(d);
-        if (!lobj_real_is_finite(c[k]))
-            return LOBJ_ERR_PARSE; /* overflows `real` */
-    }
-    return LOBJ_OK;
-}
-
 static lobj_result parse_vertex(obj_parser *ps, const char *p, const char *end)
 {
     real c[3];
-    lobj_result r = parse_coords(p, end, c, 3, 3);
+    lobj_result r = lobj__parse_reals(&p, end, c, 3, 3);
     if (r != LOBJ_OK)
         return r;
     /* Further components (w, vertex colors) are ignored. */
@@ -226,7 +122,7 @@ static lobj_result parse_vertex(obj_parser *ps, const char *p, const char *end)
 static lobj_result parse_uv(obj_parser *ps, const char *p, const char *end)
 {
     real c[2];
-    lobj_result r = parse_coords(p, end, c, 2, 1);
+    lobj_result r = lobj__parse_reals(&p, end, c, 2, 1);
     if (r != LOBJ_OK)
         return r;
     if (ps->nuvs >= UINT32_MAX - 1) /* UINT32_MAX is LOBJ_MESH_NO_INDEX */
@@ -242,7 +138,7 @@ static lobj_result parse_uv(obj_parser *ps, const char *p, const char *end)
 static lobj_result parse_normal(obj_parser *ps, const char *p, const char *end)
 {
     real c[3];
-    lobj_result r = parse_coords(p, end, c, 3, 3);
+    lobj_result r = lobj__parse_reals(&p, end, c, 3, 3);
     if (r != LOBJ_OK)
         return r;
     if (ps->nnormals >= UINT32_MAX - 1)
@@ -259,7 +155,7 @@ static lobj_result parse_face(obj_parser *ps, const char *p, const char *end)
     size_t n = 0;
     const char *tok;
     size_t len;
-    while (next_token(&p, end, &tok, &len)) {
+    while (lobj__next_token(&p, end, &tok, &len)) {
         if (!lobj__reserve(ps->lobj, (void **)&ps->poly, &ps->cap_poly, n + 1,
                            sizeof *ps->poly))
             return LOBJ_ERR_OUT_OF_MEMORY;
@@ -276,10 +172,13 @@ static lobj_result parse_face(obj_parser *ps, const char *p, const char *end)
         !lobj__reserve(ps->lobj, (void **)&ps->uv_idx, &ps->cap_uv_idx, need,
                        sizeof *ps->uv_idx) ||
         !lobj__reserve(ps->lobj, (void **)&ps->n_idx, &ps->cap_n_idx, need,
-                       sizeof *ps->n_idx))
+                       sizeof *ps->n_idx) ||
+        !lobj__reserve(ps->lobj, (void **)&ps->tri_slot, &ps->cap_tri_slot, need / 3,
+                       sizeof *ps->tri_slot))
         return LOBJ_ERR_OUT_OF_MEMORY;
     for (size_t k = 1; k + 1 < n; k++) {
         const obj_corner *tri[3] = { &ps->poly[0], &ps->poly[k], &ps->poly[k + 1] };
+        ps->tri_slot[ps->nidx / 3] = ps->cur_slot;
         for (int j = 0; j < 3; j++) {
             ps->idx[ps->nidx] = tri[j]->v;
             ps->uv_idx[ps->nidx] = tri[j]->t;
@@ -290,43 +189,78 @@ static lobj_result parse_face(obj_parser *ps, const char *p, const char *end)
     return LOBJ_OK;
 }
 
+/* "usemtl name": the name is the rest of the line, trimmed. Faces after it
+ * use that slot; a name seen before reuses its slot. */
+static lobj_result parse_usemtl(obj_parser *ps, const char *s, const char *e)
+{
+    lobj__trim(&s, &e);
+    size_t n = (size_t)(e - s);
+    if (n == 0)
+        return LOBJ_ERR_PARSE;
+    for (size_t i = 0; i < ps->nslots; i++) {
+        const char *name = ps->slot_pool + ps->slots[i];
+        if (strncmp(name, s, n) == 0 && name[n] == '\0') {
+            ps->cur_slot = (uint32_t)i;
+            return LOBJ_OK;
+        }
+    }
+    if (ps->nslots >= UINT32_MAX - 1 || n > SIZE_MAX - ps->slot_pool_len - 1)
+        return LOBJ_ERR_PARSE;
+    if (!lobj__reserve(ps->lobj, (void **)&ps->slots, &ps->cap_slots, ps->nslots + 1,
+                       sizeof *ps->slots) ||
+        !lobj__reserve(ps->lobj, (void **)&ps->slot_pool, &ps->cap_slot_pool,
+                       ps->slot_pool_len + n + 1, 1))
+        return LOBJ_ERR_OUT_OF_MEMORY;
+    memcpy(ps->slot_pool + ps->slot_pool_len, s, n);
+    ps->slot_pool[ps->slot_pool_len + n] = '\0';
+    ps->slots[ps->nslots] = ps->slot_pool_len;
+    ps->slot_pool_len += n + 1;
+    ps->cur_slot = (uint32_t)ps->nslots++;
+    return LOBJ_OK;
+}
+
+/* "mtllib file [file ...]": file names separated by whitespace. */
+static lobj_result parse_mtllib(obj_parser *ps, const char *p, const char *end)
+{
+    const char *tok;
+    size_t len;
+    while (lobj__next_token(&p, end, &tok, &len)) {
+        if (len > SIZE_MAX - ps->libs_len - 1 ||
+            !lobj__reserve(ps->lobj, (void **)&ps->libs, &ps->cap_libs,
+                           ps->libs_len + len + 1, 1))
+            return LOBJ_ERR_OUT_OF_MEMORY;
+        memcpy(ps->libs + ps->libs_len, tok, len);
+        ps->libs[ps->libs_len + len] = '\0';
+        ps->libs_len += len + 1;
+        ps->nlibs++;
+    }
+    return LOBJ_OK;
+}
+
 static lobj_result parse(obj_parser *ps, const char *text, size_t length)
 {
-    const char *p = text, *end = text + length;
-    while (p < end) {
-        /* One line, without its terminator (\n, \r\n or \r) or comment. */
-        const char *eol = p;
-        while (eol < end && *eol != '\n' && *eol != '\r')
-            eol++;
-        const char *line_end = eol;
-        for (const char *c = p; c < eol; c++)
-            if (*c == '#') {
-                line_end = c;
-                break;
-            }
-
-        const char *q = p, *tok;
+    const char *p = text, *end = text + length, *line, *line_end;
+    while (lobj__next_line(&p, end, &line, &line_end)) {
+        const char *q = line, *tok;
         size_t len;
         lobj_result r = LOBJ_OK;
-        if (next_token(&q, line_end, &tok, &len)) {
-            if (token_is(tok, len, "v"))
+        if (lobj__next_token(&q, line_end, &tok, &len)) {
+            if (lobj__token_is(tok, len, "v"))
                 r = parse_vertex(ps, q, line_end);
-            else if (token_is(tok, len, "vt"))
+            else if (lobj__token_is(tok, len, "vt"))
                 r = parse_uv(ps, q, line_end);
-            else if (token_is(tok, len, "vn"))
+            else if (lobj__token_is(tok, len, "vn"))
                 r = parse_normal(ps, q, line_end);
-            else if (token_is(tok, len, "f"))
+            else if (lobj__token_is(tok, len, "f"))
                 r = parse_face(ps, q, line_end);
-            /* Anything else (o, g, s, usemtl, ...) is ignored. */
+            else if (lobj__token_is(tok, len, "usemtl"))
+                r = parse_usemtl(ps, q, line_end);
+            else if (lobj__token_is(tok, len, "mtllib"))
+                r = parse_mtllib(ps, q, line_end);
+            /* Anything else (o, g, s, ...) is ignored. */
         }
         if (r != LOBJ_OK)
             return r;
-
-        p = eol;
-        if (p < end && *p == '\r')
-            p++;
-        if (p < end && *p == '\n')
-            p++;
     }
     if (ps->nidx == 0)
         return LOBJ_ERR_PARSE;
@@ -338,6 +272,67 @@ static lobj_result parse(obj_parser *ps, const char *text, size_t length)
     return LOBJ_OK;
 }
 
+static void parser_free(obj_parser *ps)
+{
+    lobj_ctx *lobj = ps->lobj;
+    lobj__free(lobj, ps->verts);
+    lobj__free(lobj, ps->uvs);
+    lobj__free(lobj, ps->normals);
+    lobj__free(lobj, ps->idx);
+    lobj__free(lobj, ps->uv_idx);
+    lobj__free(lobj, ps->n_idx);
+    lobj__free(lobj, ps->poly);
+    lobj__free(lobj, ps->slot_pool);
+    lobj__free(lobj, ps->slots);
+    lobj__free(lobj, ps->tri_slot);
+    lobj__free(lobj, ps->libs);
+}
+
+/* Parses text into a mesh, leaving the parser (with its mtllib names) for
+ * the caller to free with parser_free. */
+static lobj_result parse_to_mesh(obj_parser *ps, lobj_ctx *lobj, const char *text,
+                                 size_t length, lobj_shape *out)
+{
+    memset(ps, 0, sizeof *ps);
+    ps->lobj = lobj;
+    ps->cur_slot = LOBJ_MESH_NO_INDEX;
+    lobj_result r = text ? parse(ps, text, length) : LOBJ_ERR_PARSE;
+    if (r != LOBJ_OK)
+        return r;
+
+    /* UVs, normals and material slots are kept when the file has any. */
+    lobj_mesh_desc d;
+    memset(&d, 0, sizeof d);
+    d.vertices = ps->verts;
+    d.vertex_count = ps->nverts;
+    d.indices = ps->idx;
+    d.index_count = ps->nidx;
+    if (ps->nuvs > 0) {
+        d.uvs = ps->uvs;
+        d.uv_count = ps->nuvs;
+        d.uv_indices = ps->uv_idx;
+    }
+    if (ps->nnormals > 0) {
+        d.normals = ps->normals;
+        d.normal_count = ps->nnormals;
+        d.normal_indices = ps->n_idx;
+    }
+    const char **names = NULL;
+    if (ps->nslots > 0) {
+        names = lobj__alloc_array(lobj, ps->nslots, sizeof *names);
+        if (!names)
+            return LOBJ_ERR_OUT_OF_MEMORY;
+        for (size_t i = 0; i < ps->nslots; i++)
+            names[i] = ps->slot_pool + ps->slots[i];
+        d.material_names = names;
+        d.material_count = ps->nslots;
+        d.material_indices = ps->tri_slot;
+    }
+    lobj_mesh_create_from_desc(lobj, &d, out, &r);
+    lobj__free(lobj, (void *)names);
+    return r;
+}
+
 void lobj_mesh_parse_obj(lobj_ctx *lobj, const char *text, size_t length,
                          lobj_shape *out, lobj_result *err)
 {
@@ -347,38 +342,9 @@ void lobj_mesh_parse_obj(lobj_ctx *lobj, const char *text, size_t length,
         *err = LOBJ_ERR_INVALID_ARG;
         return;
     }
-
     obj_parser ps;
-    memset(&ps, 0, sizeof ps);
-    ps.lobj = lobj;
-    *err = text ? parse(&ps, text, length) : LOBJ_ERR_PARSE;
-    if (*err == LOBJ_OK) {
-        /* UVs and normals are kept when the file has any. */
-        lobj_mesh_desc d;
-        memset(&d, 0, sizeof d);
-        d.vertices = ps.verts;
-        d.vertex_count = ps.nverts;
-        d.indices = ps.idx;
-        d.index_count = ps.nidx;
-        if (ps.nuvs > 0) {
-            d.uvs = ps.uvs;
-            d.uv_count = ps.nuvs;
-            d.uv_indices = ps.uv_idx;
-        }
-        if (ps.nnormals > 0) {
-            d.normals = ps.normals;
-            d.normal_count = ps.nnormals;
-            d.normal_indices = ps.n_idx;
-        }
-        lobj_mesh_create_from_desc(lobj, &d, out, err);
-    }
-    lobj__free(lobj, ps.verts);
-    lobj__free(lobj, ps.uvs);
-    lobj__free(lobj, ps.normals);
-    lobj__free(lobj, ps.idx);
-    lobj__free(lobj, ps.uv_idx);
-    lobj__free(lobj, ps.n_idx);
-    lobj__free(lobj, ps.poly);
+    *err = parse_to_mesh(&ps, lobj, text, length, out);
+    parser_free(&ps);
 }
 
 void lobj_mesh_load_obj(lobj_ctx *lobj, const char *path, lobj_shape *out,
@@ -390,31 +356,84 @@ void lobj_mesh_load_obj(lobj_ctx *lobj, const char *path, lobj_shape *out,
         *err = LOBJ_ERR_INVALID_ARG;
         return;
     }
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        *err = LOBJ_ERR_IO;
+    char *buf;
+    size_t len;
+    *err = lobj__read_file(lobj, path, &buf, &len);
+    if (*err != LOBJ_OK)
+        return;
+    lobj_mesh_parse_obj(lobj, buf, len, out, err);
+    lobj__free(lobj, buf);
+}
+
+/* Length of the directory part of path, including its last separator. */
+static size_t dir_length(const char *path)
+{
+    size_t n = 0;
+    for (size_t i = 0; path[i]; i++)
+        if (path[i] == '/' || path[i] == '\\')
+            n = i + 1;
+    return n;
+}
+
+/* Reads every mtllib file named by the parser, relative to the directory
+ * of obj_path, into one library. */
+static lobj_result load_libraries(lobj_ctx *lobj, const obj_parser *ps,
+                                  const char *obj_path, lobj_mtl **out)
+{
+    lobj__mtl_builder *b = lobj__mtl_builder_create(lobj);
+    if (!b)
+        return LOBJ_ERR_OUT_OF_MEMORY;
+    size_t dir = dir_length(obj_path);
+    const char *name = ps->libs;
+    for (size_t i = 0; i < ps->nlibs; i++, name += strlen(name) + 1) {
+        size_t nlen = strlen(name);
+        char *path = lobj__alloc(lobj, dir + nlen + 1);
+        if (!path) {
+            lobj__mtl_builder_destroy(b);
+            return LOBJ_ERR_OUT_OF_MEMORY;
+        }
+        memcpy(path, obj_path, dir);
+        memcpy(path + dir, name, nlen + 1);
+        char *buf;
+        size_t len;
+        lobj_result r = lobj__read_file(lobj, path, &buf, &len);
+        lobj__free(lobj, path);
+        if (r == LOBJ_OK) {
+            r = lobj__mtl_builder_add(b, buf, len);
+            lobj__free(lobj, buf);
+        }
+        if (r != LOBJ_OK) {
+            lobj__mtl_builder_destroy(b);
+            return r;
+        }
+    }
+    return lobj__mtl_builder_finish(b, out);
+}
+
+void lobj_mesh_load_obj_with_mtl(lobj_ctx *lobj, const char *path, lobj_shape *out,
+                                 lobj_mtl **mtl, lobj_result *err)
+{
+    assert(lobj != NULL && out != NULL && mtl != NULL && err != NULL);
+    *out = lobj_shape_none();
+    *mtl = NULL;
+    if (!path) {
+        *err = LOBJ_ERR_INVALID_ARG;
         return;
     }
-
-    /* Read in chunks (works for files of unknown size, such as pipes). */
-    char *buf = NULL;
-    size_t len = 0, cap = 0;
-    *err = LOBJ_OK;
-    for (;;) {
-        if (!lobj__reserve(lobj, (void **)&buf, &cap, len + 65536, 1)) {
-            *err = LOBJ_ERR_OUT_OF_MEMORY;
-            break;
-        }
-        size_t n = fread(buf + len, 1, cap - len, f);
-        len += n;
-        if (n == 0) {
-            if (ferror(f))
-                *err = LOBJ_ERR_IO;
-            break;
+    char *buf;
+    size_t len;
+    *err = lobj__read_file(lobj, path, &buf, &len);
+    if (*err != LOBJ_OK)
+        return;
+    obj_parser ps;
+    *err = parse_to_mesh(&ps, lobj, buf, len, out);
+    lobj__free(lobj, buf);
+    if (*err == LOBJ_OK) {
+        *err = load_libraries(lobj, &ps, path, mtl);
+        if (*err != LOBJ_OK) {
+            lobj_result e2;
+            lobj_shape_unref(lobj, out, &e2);
         }
     }
-    fclose(f);
-    if (*err == LOBJ_OK)
-        lobj_mesh_parse_obj(lobj, buf ? buf : "", len, out, err);
-    lobj__free(lobj, buf);
+    parser_free(&ps);
 }

@@ -37,7 +37,7 @@ typedef enum {
     LOBJ_SHAPE_BOX,         /**< lobj_shape::box. */
     LOBJ_SHAPE_CAPSULE,     /**< lobj_shape::capsule. */
     LOBJ_SHAPE_CYLINDER,    /**< lobj_shape::cylinder. */
-    LOBJ_SHAPE_PLANE,       /**< Reserved: the plane has no phase yet (§11). */
+    LOBJ_SHAPE_PLANE,       /**< lobj_shape::plane. */
     LOBJ_SHAPE_CONVEX_HULL, /**< lobj_shape::hull. */
     LOBJ_SHAPE_MESH,        /**< lobj_shape::mesh. */
     LOBJ_SHAPE_COMPOUND,    /**< lobj_shape::compound. */
@@ -71,6 +71,25 @@ typedef struct {
     real radius;      /**< Radius; must be > 0. */
     real half_height; /**< Half the height; must be > 0. */
 } lobj_cylinder;
+
+/**
+ * @brief Infinite plane: the half-space behind its boundary (static only).
+ *
+ * The solid region is every point p with `dot(normal, p) <= offset`; its
+ * boundary, the plane itself, is `dot(normal, p) == offset`. The normal
+ * points out of the solid, like a hull's face normals, so a ground plane
+ * is `normal = (0, 1, 0)`, `offset = 0`.
+ *
+ * A plane is unbounded, so it is for static geometry only: it has no mass
+ * (use lobj_mass_props_static()), cannot be a compound child, and its
+ * bounding box and support point are infinite in most directions (see
+ * lobj_shape_local_aabb() and lobj_shape_support()).
+ */
+typedef struct {
+    lobj_vec3 normal; /**< Unit outward normal. */
+    real      offset; /**< Signed distance of the plane from the origin
+                           along normal. */
+} lobj_plane;
 
 /**
  * @brief Convex hull of a point set (opaque, heap-owned, refcounted).
@@ -114,6 +133,7 @@ typedef struct {
         lobj_box    box;    /**< Valid when type is LOBJ_SHAPE_BOX. */
         lobj_capsule capsule; /**< Valid when type is LOBJ_SHAPE_CAPSULE. */
         lobj_cylinder cylinder; /**< Valid when type is LOBJ_SHAPE_CYLINDER. */
+        lobj_plane plane;       /**< Valid when type is LOBJ_SHAPE_PLANE. */
         lobj_convex_hull *hull; /**< Valid when type is LOBJ_SHAPE_CONVEX_HULL. */
         lobj_mesh *mesh;        /**< Valid when type is LOBJ_SHAPE_MESH. */
         lobj_compound *compound; /**< Valid when type is LOBJ_SHAPE_COMPOUND. */
@@ -175,6 +195,23 @@ static inline lobj_shape lobj_shape_cylinder(real radius, real half_height)
     s.cylinder.radius = radius;
     s.cylinder.half_height = half_height;
     return s;
+}
+
+/** Plane `dot(normal, p) == offset`, solid behind it; see lobj_plane.
+ *  normal should be unit length; it is stored as given. */
+static inline lobj_shape lobj_shape_plane(lobj_vec3 normal, real offset)
+{
+    lobj_shape s = lobj_shape_none();
+    s.type = LOBJ_SHAPE_PLANE;
+    s.plane.normal = normal;
+    s.plane.offset = offset;
+    return s;
+}
+
+/** Plane through point with the given unit normal, solid behind it. */
+static inline lobj_shape lobj_shape_plane_through(lobj_vec3 normal, lobj_vec3 point)
+{
+    return lobj_shape_plane(normal, lobj_vec3_dot(normal, point));
 }
 
 /** @} */
@@ -254,6 +291,14 @@ const uint32_t  *lobj_convex_hull_indices(const lobj_convex_hull *h);
  *
  * Normals are stored as given: they are not normalized, and need not be
  * unit length.
+ *
+ * **Material slots** are also optional. A mesh can name material_count
+ * slots and give each triangle the slot it is drawn with, so one mesh can
+ * use several render materials (an OBJ file's `usemtl` groups). The names
+ * only identify the slots; what a name means (for example a material in an
+ * MTL library, see lobj_mtl_find()) is up to the caller. A triangle with
+ * LOBJ_MESH_NO_INDEX has no slot. Like UVs and normals, slots do not affect
+ * any query or mass property.
  */
 typedef struct {
     const lobj_vec3 *vertices;       /**< vertex_count positions. */
@@ -278,16 +323,28 @@ typedef struct {
                                           < normal_count or
                                           LOBJ_MESH_NO_INDEX; NULL if
                                           normal_count is 0. */
+
+    const char *const *material_names; /**< material_count NUL-terminated
+                                            slot names (each non-NULL, may
+                                            be empty), copied into the mesh;
+                                            NULL if material_count is 0. */
+    size_t           material_count;   /**< 0 to UINT32_MAX - 1. */
+    const uint32_t  *material_indices; /**< index_count / 3 slot indices,
+                                            one per triangle, each
+                                            < material_count or
+                                            LOBJ_MESH_NO_INDEX; NULL if
+                                            material_count is 0. */
 } lobj_mesh_desc;
 
 /**
- * @brief Creates a triangle mesh, with optional UVs and normals, from
- * copies of the arrays in desc.
+ * @brief Creates a triangle mesh, with optional UVs, normals and material
+ * slots, from copies of the arrays in desc.
  *
- * Degenerate (zero-area) triangles, unused vertices, UVs and normals are
- * kept as given. The new shape starts with a reference count of 1, owned by
- * the caller. UVs and normals do not affect any query or mass property:
- * they are kept for whoever draws the mesh.
+ * Degenerate (zero-area) triangles, unused vertices, UVs, normals and
+ * material slots are kept as given. The new shape starts with a reference
+ * count of 1, owned by the caller. UVs, normals and material slots do not
+ * affect any query or mass property: they are kept for whoever draws the
+ * mesh.
  *
  * @param lobj     Context; its allocator is used for the mesh.
  * @param desc     The arrays; see lobj_mesh_desc. Must not be NULL.
@@ -296,8 +353,9 @@ typedef struct {
  *                 - LOBJ_OK on success.
  *                 - LOBJ_ERR_INVALID_ARG if desc is NULL, a required array
  *                   is NULL, a count is out of range, an array is given
- *                   for a count of 0, an index is out of range, or a
- *                   position, UV or normal is not finite.
+ *                   for a count of 0, an index is out of range, a
+ *                   material name is NULL, or a position, UV or normal is
+ *                   not finite.
  *                 - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
  */
 void lobj_mesh_create_from_desc(lobj_ctx *lobj, const lobj_mesh_desc *desc,
@@ -354,6 +412,16 @@ const lobj_vec3 *lobj_mesh_normals(const lobj_mesh *m);
 /** Normal indices, one per triangle corner, each < lobj_mesh_normal_count()
  *  or LOBJ_MESH_NO_INDEX; NULL if the mesh has no normals. */
 const uint32_t  *lobj_mesh_normal_indices(const lobj_mesh *m);
+
+/** Number of material slots; 0 if the mesh has none. */
+size_t           lobj_mesh_material_count(const lobj_mesh *m);
+/** Name of material slot i (< lobj_mesh_material_count()); owned by the
+ *  mesh. */
+const char      *lobj_mesh_material_name(const lobj_mesh *m, size_t i);
+/** Slot of each triangle (lobj_mesh_triangle_count() entries), each
+ *  < lobj_mesh_material_count() or LOBJ_MESH_NO_INDEX; NULL if the mesh has
+ *  no material slots. */
+const uint32_t  *lobj_mesh_material_indices(const lobj_mesh *m);
 
 /** @} */
 
@@ -414,6 +482,12 @@ const lobj_compound_child *lobj_compound_children(const lobj_compound *c);
 
 /**
  * @brief Bounding box of s in its own local space.
+ *
+ * A plane's box is infinite on every side, except when its normal lies
+ * exactly along an axis: then the box is bounded on the side the normal
+ * points to (for normal (0, 1, 0) and offset d, y runs from -infinity to
+ * d).
+ *
  * @return The box, or an empty box (lobj_aabb_empty()) for LOBJ_SHAPE_NONE
  *         or an unknown type.
  */
@@ -423,7 +497,9 @@ lobj_aabb lobj_shape_local_aabb(const lobj_shape *s);
  * @brief Bounding box of s after placing it with t.
  *
  * Tighter than transforming the local box for shapes whose extent depends
- * on the rotation (spheres, capsules, cylinders, hulls, meshes).
+ * on the rotation (spheres, capsules, cylinders, hulls, meshes). A plane is
+ * placed first and then boxed as in lobj_shape_local_aabb(), so it has a
+ * finite face only if its placed normal lies exactly along an axis.
  *
  * @param s Shape.
  * @param t Placement; its rotation must be a unit quaternion.
@@ -434,8 +510,9 @@ lobj_aabb lobj_shape_world_aabb(const lobj_shape *s, const lobj_transform *t);
 /**
  * @brief Volume of s in cubic meters.
  * @return The volume, or 0 for a triangle mesh (which need not be closed),
- *         LOBJ_SHAPE_NONE or an unknown type. For a compound, the sum of
- *         its children's volumes (overlaps are counted more than once).
+ *         LOBJ_SHAPE_NONE or an unknown type, and +infinity for a plane
+ *         (the half-space behind it). For a compound, the sum of its
+ *         children's volumes (overlaps are counted more than once).
  */
 real      lobj_shape_volume(const lobj_shape *s);
 
@@ -443,6 +520,15 @@ real      lobj_shape_volume(const lobj_shape *s);
  * @brief Support point: a point of s that is furthest in direction dir.
  *
  * The building block for GJK/EPA collision detection in the engine.
+ *
+ * A plane is unbounded, so GJK cannot use it and the engine should handle
+ * planes on their own. Its support point is still defined: if dir is the
+ * plane's normal (within rounding), it is the point of the plane closest to
+ * the origin, `offset * normal`. Otherwise the half-space reaches infinitely
+ * far along dir (if dir points into the solid) or along dir's component in
+ * the plane (if it points out of it), and the result has +/-infinity in
+ * every coordinate where that direction is non-zero and the coordinate of
+ * `offset * normal` elsewhere.
  *
  * @param s   Shape.
  * @param dir Direction in local space; need not be unit length. If it is

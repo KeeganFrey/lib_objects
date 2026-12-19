@@ -28,11 +28,23 @@ typedef struct {
     real restitution;      /**< 0 = no bounce, 1 = perfectly elastic. */
 } lobj_material;
 
-/** How a shape is drawn. `color` is used when `texture` is NULL. */
+/**
+ * @brief How a shape is drawn. `color` is used when `texture` is NULL.
+ *
+ * **The texture handle belongs to the renderer.** This library never reads,
+ * copies, frees or compares what `texture` points at; it only stores the
+ * pointer. The renderer defines the handle type, creates and destroys it,
+ * and decides how it combines with `color`. Whoever creates the texture
+ * must keep it alive for as long as any lobj_render_material that points at
+ * it may be drawn, and must not destroy it while the renderer may still be
+ * using it. A material is a plain value: copying it copies the pointer, not
+ * the texture.
+ */
 typedef struct {
     lobj_vec4 color;   /**< Linear RGBA, each in [0, 1]. */
     void     *texture; /**< Renderer-defined texture handle, or NULL. Not
-                            owned or interpreted by this library. */
+                            owned or interpreted by this library; see
+                            above. */
 } lobj_render_material;
 
 /** Material from its four properties. Not checked; see lobj_material_is_valid(). */

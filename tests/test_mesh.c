@@ -309,8 +309,108 @@ static void refcount_and_oom(void)
     CHECK(test_live_blocks(&st2) == 0);
 }
 
+/* Material slots: one name per slot, one slot per triangle. */
+static void material_slots(void)
+{
+    lobj_ctx *lobj = ctx();
+    char name0[] = "wood";
+    const char *names[2] = { name0, "" };
+    const uint32_t tri_slot[2] = { 1, LOBJ_MESH_NO_INDEX };
+    lobj_mesh_desc d = quad_desc();
+    d.material_names = names;
+    d.material_count = 2;
+    d.material_indices = tri_slot;
+
+    lobj_shape s;
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_OK);
+    if (err == LOBJ_OK) {
+        name0[0] = 'X'; /* the names were copied */
+        CHECK(lobj_mesh_material_count(s.mesh) == 2);
+        CHECK(strcmp(lobj_mesh_material_name(s.mesh, 0), "wood") == 0);
+        CHECK(strcmp(lobj_mesh_material_name(s.mesh, 1), "") == 0);
+        const uint32_t *mi = lobj_mesh_material_indices(s.mesh);
+        CHECK(mi && mi[0] == 1 && mi[1] == LOBJ_MESH_NO_INDEX);
+        /* The other attributes are unaffected. */
+        CHECK(lobj_mesh_uv_count(s.mesh) == 5 && lobj_mesh_normal_count(s.mesh) == 2);
+        CHECK(lobj_mesh_uv_indices(s.mesh)[2] == 1);
+        lobj_shape_unref(lobj, &s, &err);
+    }
+
+    /* Without slots: count 0, NULL indices. */
+    lobj_mesh_create(lobj, quad_v, 5, quad_i, 6, &s, &err);
+    CHECK(err == LOBJ_OK && lobj_mesh_material_count(s.mesh) == 0 &&
+          lobj_mesh_material_indices(s.mesh) == NULL);
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* Slots only, without UVs or normals. */
+    lobj_mesh_desc d2;
+    memset(&d2, 0, sizeof d2);
+    d2.vertices = quad_v;
+    d2.vertex_count = 5;
+    d2.indices = quad_i;
+    d2.index_count = 6;
+    d2.material_names = names;
+    d2.material_count = 1;
+    const uint32_t both0[2] = { 0, 0 };
+    d2.material_indices = both0;
+    lobj_mesh_create_from_desc(lobj, &d2, &s, &err);
+    CHECK(err == LOBJ_OK && lobj_mesh_uvs(s.mesh) == NULL &&
+          lobj_mesh_material_indices(s.mesh)[1] == 0);
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* Invalid slot data. */
+    lobj_mesh_desc bad = d;
+    const uint32_t out_of_range[2] = { 0, 2 };
+    bad.material_indices = out_of_range;
+    s = lobj_shape_sphere(1);
+    err = ERR_GARBAGE;
+    lobj_mesh_create_from_desc(lobj, &bad, &s, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG && s.type == LOBJ_SHAPE_NONE);
+
+    bad = d;
+    bad.material_indices = NULL;
+    lobj_mesh_create_from_desc(lobj, &bad, &s, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG);
+
+    bad = d;
+    bad.material_names = NULL;
+    lobj_mesh_create_from_desc(lobj, &bad, &s, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG);
+
+    bad = d;
+    bad.material_count = 0; /* arrays given for a count of 0 */
+    lobj_mesh_create_from_desc(lobj, &bad, &s, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG);
+
+    const char *null_name[2] = { "a", NULL };
+    bad = d;
+    bad.material_names = null_name;
+    lobj_mesh_create_from_desc(lobj, &bad, &s, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG && s.type == LOBJ_SHAPE_NONE);
+
+    /* Still one allocation, and freed on out-of-memory. */
+    test_alloc_state st = { 0, 0, -1 };
+    lobj_ctx *counted = test_ctx(&st);
+    lobj_mesh_create_from_desc(counted, &d, &s, &err);
+    CHECK(err == LOBJ_OK && test_live_blocks(&st) == 2);
+    lobj_shape_unref(counted, &s, &err);
+    lobj_shutdown(counted);
+    CHECK(test_live_blocks(&st) == 0);
+    st.fail_after = 0;
+    counted = test_ctx(&st);
+    lobj_mesh_create_from_desc(counted, &d, &s, &err);
+    CHECK(err == LOBJ_ERR_OUT_OF_MEMORY && s.type == LOBJ_SHAPE_NONE);
+    lobj_shutdown(counted);
+    CHECK(test_live_blocks(&st) == 0);
+
+    lobj_shutdown(lobj);
+}
+
 int main(void)
 {
+    RUN(material_slots);
     RUN(create_and_read);
     RUN(uvs_and_normals);
     RUN(invalid_attributes);

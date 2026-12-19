@@ -1,5 +1,18 @@
 cmake_minimum_required(VERSION 3.20)
-project(lib_objects VERSION 0.1.0 LANGUAGES C)
+
+# The version is written once, in lobj_version.h; read it from there.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects/lobj_version.h"
+     lobj_version_lines REGEX "^#define LOBJ_VERSION_(MAJOR|MINOR|PATCH) ")
+foreach(part MAJOR MINOR PATCH)
+    if(NOT lobj_version_lines MATCHES "LOBJ_VERSION_${part} +([0-9]+)")
+        message(FATAL_ERROR "Could not read LOBJ_VERSION_${part} from lobj_version.h")
+    endif()
+    set(lobj_version_${part} ${CMAKE_MATCH_1})
+endforeach()
+
+project(lib_objects
+    VERSION ${lobj_version_MAJOR}.${lobj_version_MINOR}.${lobj_version_PATCH}
+    LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -30,8 +43,10 @@ add_library(lib_objects
     src/lobj_hull.c
     src/lobj_mass.c
     src/lobj_mesh.c
+    src/lobj_mtl.c
     src/lobj_obj.c
     src/lobj_shape.c
+    src/lobj_text.c
 )
 # Namespaced name for consumers; it also matches what an installed package
 # found with find_package() would provide.

@@ -2,7 +2,8 @@
 
 This page covers everything built on the math layer: the shape types,
 their ownership rules and queries, convex hulls, triangle meshes and OBJ
-loading, compounds, mass properties and materials (design note §6–§9). Like
+loading, MTL material libraries, compounds, planes, mass properties and
+materials (design note §6–§9). Like
 [math.md](math.md), it explains conventions and reasoning; it does not repeat the
 per-function reference.
 
@@ -10,9 +11,9 @@ per-function reference.
      header pages, while relative Markdown links break in the HTML. -->
 
 **The headers are the reference.** Every type and function is documented in
-lobj_shape.h, lobj_mass.h, lobj_material.h and lobj_obj.h (in
-`include/lib_objects/`). To browse them as HTML, build the `docs` target
-(needs Doxygen):
+lobj_shape.h, lobj_mass.h, lobj_material.h, lobj_obj.h, lobj_mtl.h and
+lobj_version.h (in `include/lib_objects/`). To browse them as HTML, build
+the `lobj_docs` target (needs Doxygen):
 
 ```sh
 cmake --build build --target lobj_docs   # output: build/docs/html/index.html
@@ -27,6 +28,8 @@ cmake --build build --target lobj_docs   # output: build/docs/html/index.html
 #include "lib_objects/lobj_mass.h"      /* mass properties */
 #include "lib_objects/lobj_material.h"  /* materials (header-only) */
 #include "lib_objects/lobj_obj.h"       /* OBJ loading */
+#include "lib_objects/lobj_mtl.h"       /* MTL material libraries */
+#include "lib_objects/lobj_version.h"   /* LOBJ_VERSION */
 ```
 
 Fixed-size shapes, their queries and mass properties need no context.
@@ -64,7 +67,7 @@ Zero-initializing it gives `LOBJ_SHAPE_NONE`.
 | `LOBJ_SHAPE_CONVEX_HULL` | `lobj_convex_hull_create()`      | heap          | yes  | 2     |
 | `LOBJ_SHAPE_MESH`        | `lobj_mesh_create()`, OBJ loader | heap          | no   | 3     |
 | `LOBJ_SHAPE_COMPOUND`    | `lobj_compound_create()`         | heap          | yes  | 4     |
-| `LOBJ_SHAPE_PLANE`       | —                                | —             | —    | none  |
+| `LOBJ_SHAPE_PLANE`       | `lobj_shape_plane(n, offset)`    | in the struct | no   | 5     |
 
 - Every shape is in its own **local space**, centered on the origin (hulls
   and meshes: where their points are). Capsules and cylinders lie along
@@ -73,8 +76,8 @@ Zero-initializing it gives `LOBJ_SHAPE_NONE`.
   dimensions. Bad dimensions are caught by `lobj_mass_props_from_shape()`
   and `lobj_compound_create()`, and the queries give unspecified results
   for them.
-- **Plane** has no phase in the design yet. Its enum value is reserved;
-  compounds reject it and it has no mass.
+- A **plane** is the half-space behind it, `dot(normal, p) <= offset`
+  (section 4a). It is static only: it has no mass and compounds reject it.
 - A triangle mesh need not be closed, so it has no volume or mass. It is
   for static geometry: use `lobj_mass_props_static()` for it.
 
@@ -116,6 +119,26 @@ and `lobj_shape_support()` are pure: no context, no allocation.
   children's volumes: overlaps are counted once per child.
 - For `LOBJ_SHAPE_NONE` the boxes are empty (`lobj_aabb_empty()`), the
   volume is 0 and the support point is the origin.
+
+## 4a. Planes
+
+`lobj_shape_plane(normal, offset)` is the half-space
+`dot(normal, p) <= offset`, and `lobj_shape_plane_through(normal, point)`
+places its boundary through a point. The normal points out of the solid and
+should be unit length; like every fixed-size constructor, neither checks.
+
+Its queries are defined even though it is unbounded (design note §6.4):
+
+- **Volume** is +infinity.
+- **Boxes** are infinite on every side, except along an axis the normal
+  lies exactly on: a ground plane `((0, 1, 0), d)` has `max.y == d` and every
+  other bound infinite. A placed plane is boxed the same way, so after a
+  rotation its box is usually infinite everywhere.
+- **Support** along the normal is `offset * normal`, the nearest point of the
+  plane to the origin. In any other direction the half-space runs off to
+  infinity, so the coordinates it runs along are ±infinity and the others
+  are those of `offset * normal`. GJK cannot use that: a physics engine
+  should handle planes on its own.
 
 ## 5. Convex hulls
 
@@ -193,15 +216,46 @@ loses nothing; a renderer can build its own welded vertex buffer from the
 - Non-finite UVs or normals and out-of-range indices give
   `LOBJ_ERR_INVALID_ARG`. The mesh is still one allocation.
 
+### Material slots
+
+A mesh can also name **material slots** and give each triangle one
+(`material_names`, `material_count` and `material_indices` in
+`lobj_mesh_desc`), so a single mesh can be drawn with several materials.
+Slots are per triangle, since a material changes between faces, not within
+one.
+
+- The names are copied into the mesh and only identify the slots; an MTL
+  library (section 6a) is one way to give them meaning.
+- A triangle with `LOBJ_MESH_NO_INDEX` has no slot. Slots no triangle uses
+  are kept.
+- Like UVs and normals, slots are optional, limited to `UINT32_MAX - 1`, and
+  have no effect on the queries or mass properties.
+
+A renderer usually draws a mesh once per slot:
+
+```c
+const uint32_t *slot = lobj_mesh_material_indices(m); /* NULL: no slots */
+for (size_t t = 0; t < lobj_mesh_triangle_count(m); t++) {
+    uint32_t s = slot ? slot[t] : LOBJ_MESH_NO_INDEX;
+    /* triangle t uses lobj_mesh_material_name(m, s) unless s is NO_INDEX */
+}
+```
+
 ### OBJ files
 
 lobj_obj.h reads a Wavefront OBJ file, from memory
 (`lobj_mesh_parse_obj()`) or from a file (`lobj_mesh_load_obj()`):
 
-- `v`, `vt`, `vn` and `f` are read. Polygons are split into triangle fans,
-  which is right for convex polygons, and each corner keeps its UV and
-  normal index. Groups, materials and any other statement are ignored, and
-  all objects in the file go into one mesh.
+- `v`, `vt`, `vn`, `f`, `usemtl` and `mtllib` are read. Polygons are split
+  into triangle fans, which is right for convex polygons, and each corner
+  keeps its UV and normal index. Groups and any other statement are
+  ignored, and all objects in the file go into one mesh.
+- Each distinct `usemtl` name becomes a material slot, in the order the
+  names first appear; the name is the rest of the line, trimmed. Faces
+  before the first `usemtl` have no slot, and a file without `usemtl` gives
+  a mesh with no slots. A `usemtl` with no name is an error.
+- `mtllib` names MTL files. The plain loaders ignore them;
+  `lobj_mesh_load_obj_with_mtl()` also loads them (section 6a).
 - Face references can be positive (1-based) or negative (relative), in the
   forms `i`, `i/t`, `i//n` and `i/t/n`, for positions, UVs and normals
   alike. A `t` or `n` index that refers to a `vt` or `vn` that does not
@@ -216,6 +270,52 @@ lobj_obj.h reads a Wavefront OBJ file, from memory
   `setlocale()`. A coordinate that is not a finite `real` is an error.
 - Malformed text gives `LOBJ_ERR_PARSE`; a file that cannot be opened or
   read gives `LOBJ_ERR_IO`.
+
+## 6a. MTL material libraries
+
+lobj_mtl.h reads Wavefront MTL files, which define the materials an OBJ
+file's `usemtl` names refer to (design note §7.1). A library
+(`lobj_mtl`) is an immutable list of materials, each with:
+
+- a **name** (`newmtl`, the rest of the line, trimmed);
+- a **color**: RGB from `Kd` (one value means grey) and alpha from `d`, or
+  `1 - Tr`; whichever of `d` and `Tr` comes last wins. It defaults to opaque
+  white, so a material with only a texture shows the texture unchanged. The
+  values are used as given, as linear color like `lobj_render_material`;
+- a **diffuse texture file name** (`map_Kd`), as written in the file and so
+  normally relative to it, or NULL. Options such as `-s 1 1 1` are skipped
+  and the file name is the rest of the line, so it may contain spaces.
+
+Every other statement is ignored. The library never opens the texture:
+loading images is the renderer's job, as is turning a material into a
+`lobj_render_material` with a texture handle (`lobj_mtl_render_material()`
+fills in the color only).
+
+```c
+lobj_shape mesh;
+lobj_mtl *mtl;
+lobj_mesh_load_obj_with_mtl(lobj, "models/crate.obj", &mesh, &mtl, &err);
+for (size_t i = 0; i < lobj_mesh_material_count(mesh.mesh); i++) {
+    const lobj_mtl_material *m =
+        lobj_mtl_find(mtl, lobj_mesh_material_name(mesh.mesh, i));
+    /* m->color, m->diffuse_map (relative to models/); NULL if undefined */
+}
+lobj_mtl_destroy(lobj, mtl);
+lobj_shape_unref(lobj, &mesh, &err);
+```
+
+- `lobj_mesh_load_obj_with_mtl()` reads every `mtllib` file relative to the
+  OBJ file's directory into one library; when two files define a name, the
+  first file wins. A missing MTL file is `LOBJ_ERR_IO`, and then neither the
+  mesh nor the library is returned. Use `lobj_mesh_load_obj()` to ignore
+  MTL files.
+- `lobj_mtl_find()` compares names exactly and returns the first match.
+- A library is not a shape: it is created and destroyed
+  (`lobj_mtl_destroy()`), not reference counted. It belongs to its context,
+  like a shape, and counts towards the debug leak check at shutdown.
+- `newmtl` without a name, a missing or non-finite `Kd`/`d`/`Tr` value,
+  `map_Kd` without a file name, or one of those before the first `newmtl`
+  give `LOBJ_ERR_PARSE`.
 
 ## 7. Compounds
 
@@ -262,7 +362,10 @@ lobj_material.h is plain data and header-only.
 - There is no helper for combining the materials of two touching objects
   (decision D12): how to mix friction and restitution is up to the engine.
 - `lobj_render_material` is a linear RGBA color and an optional texture
-  handle that the library stores but never owns or reads.
+  handle. The handle belongs to the renderer, which defines its type,
+  creates and destroys it, and must keep it alive while any material that
+  points at it may be drawn. The library only stores the pointer: it never
+  reads, copies, frees or compares the texture.
 
 Preset materials (steel, wood, rubber, ...) are test helpers in
 `tests/test_materials.h`, not part of the library (design note §7).
@@ -272,9 +375,11 @@ Preset materials (steel, wood, rubber, ...) are test helpers in
 Each module has its own test file in `tests/`, and those files are the
 specification for the edge cases (design note §10): `test_shape.c`,
 `test_mass.c`, `test_material.c`, `test_hull.c`, `test_mesh.c`,
-`test_obj.c` and `test_compound.c`. They hold whether `real` is `float` or
-`double`. Among them: invalid dimensions and NaN input, `float` underflow
-and overflow in mass properties, hulls from jittered flat faces and at
-extreme scales, OBJ UVs and normals across seams and mixed face forms,
-malformed OBJ text, nested compounds, allocator failures, and shapes
-released with the wrong context.
+`test_obj.c`, `test_mtl.c`, `test_compound.c` and `test_version.c`. They
+hold whether `real` is `float` or `double`. Among them: invalid dimensions
+and NaN input, `float` underflow and overflow in mass properties, hulls from
+jittered flat faces and at extreme scales, plane boxes and support points in
+every direction, OBJ UVs and normals across seams and mixed face forms,
+material slots from `usemtl`, MTL options and defaults, malformed OBJ and
+MTL text, nested compounds, allocator failures, and shapes released with the
+wrong context.

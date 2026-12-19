@@ -4,6 +4,7 @@
 #define LOBJ_INTERNAL_H
 
 #include "lib_objects/lobj_ctx.h"
+#include "lib_objects/lobj_mtl.h"
 #include "lib_objects/lobj_shape.h"
 
 #include <float.h>
@@ -67,6 +68,24 @@ static inline bool lobj__reserve(lobj_ctx *lobj, void **ptr, size_t *cap,
     }
     *ptr = p;
     *cap = new_cap;
+    return true;
+}
+
+/* Places an array of count elements of size bytes, aligned to align (a
+ * power of two), at the end of a block of *total bytes: sets *offset to
+ * where it starts and grows *total past it. False on overflow. Used to lay
+ * out heap objects that are one allocation holding several arrays. */
+static inline bool lobj__layout(size_t *total, size_t *offset, size_t count,
+                                size_t size, size_t align)
+{
+    size_t off = *total;
+    if (off > SIZE_MAX - (align - 1))
+        return false;
+    off = (off + align - 1) & ~(align - 1);
+    if (size != 0 && count > (SIZE_MAX - off) / size)
+        return false;
+    *offset = off;
+    *total = off + count * size;
     return true;
 }
 
@@ -140,9 +159,9 @@ struct lobj_convex_hull {
 
 void lobj__hull_destroy(lobj_convex_hull *h);
 
-/* Triangle mesh. One block: this struct, then the real arrays (vertices,
- * normals, uvs), then the index arrays, so each array is aligned for its
- * type. Immutable after creation. */
+/* Triangle mesh. One block: this struct, then each array at an offset
+ * aligned for its type, then the material name strings. Immutable after
+ * creation. */
 struct lobj_mesh {
     lobj__object base;
     size_t       vertex_count;
@@ -155,6 +174,10 @@ struct lobj_mesh {
     uint32_t    *uv_indices;     /* 3 * triangle_count, or NULL */
     lobj_vec3   *normals;        /* normal_count, or NULL */
     uint32_t    *normal_indices; /* 3 * triangle_count, or NULL */
+    size_t       material_count;   /* 0 if none */
+    const char **material_names;   /* material_count, or NULL; the strings
+                                      are in the same block */
+    uint32_t    *material_indices; /* triangle_count, or NULL */
     lobj_aabb    aabb;           /* local */
 };
 
@@ -181,5 +204,55 @@ lobj_vec3 lobj__points_support(const lobj_vec3 *points, size_t count, lobj_vec3 
 /* Box around a set of points after transforming them by t. */
 lobj_aabb lobj__points_world_aabb(const lobj_vec3 *points, size_t count,
                                   const lobj_transform *t);
+
+/* ---- material libraries (lobj_mtl.h) ------------------------------------ */
+
+/* One block: this struct, the materials, then the name and file strings.
+ * Immutable after creation. Not a shape: created and destroyed, not
+ * reference counted. */
+struct lobj_mtl {
+    lobj_ctx          *lobj;
+    size_t             count;
+    lobj_mtl_material *materials; /* count */
+};
+
+/* Builds a material library from one or more MTL texts. */
+typedef struct lobj__mtl_builder lobj__mtl_builder;
+lobj__mtl_builder *lobj__mtl_builder_create(lobj_ctx *lobj);
+/* Parses text and adds its materials. On failure the builder keeps the
+ * materials of earlier texts and may hold part of this one. */
+lobj_result lobj__mtl_builder_add(lobj__mtl_builder *b, const char *text, size_t length);
+/* Packs the materials into a new library and frees the builder (also on
+ * failure, when *out is NULL). */
+lobj_result lobj__mtl_builder_finish(lobj__mtl_builder *b, lobj_mtl **out);
+void lobj__mtl_builder_destroy(lobj__mtl_builder *b);
+
+/* ---- text (lobj_text.c) ------------------------------------------------- */
+
+static inline bool lobj__is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\v' || c == '\f';
+}
+
+/* The next line of [*p, end), without its terminator (\n, \r\n or \r) or
+ * a # comment, as [*line, *line_end). Advances *p past the terminator.
+ * False when there are no more lines. */
+bool lobj__next_line(const char **p, const char *end, const char **line,
+                     const char **line_end);
+/* Next whitespace-separated token in [*p, end); false at the end. */
+bool lobj__next_token(const char **p, const char *end, const char **tok, size_t *len);
+/* True if the token is exactly word. */
+bool lobj__token_is(const char *tok, size_t len, const char *word);
+/* Moves *s forward and *e back past whitespace. */
+void lobj__trim(const char **s, const char **e);
+/* Decimal number, locale-independent; false if malformed. */
+bool lobj__parse_number(const char *s, size_t len, double *out);
+/* `count` numbers into c, each a finite `real`. The first `required` must
+ * be present; the rest default to 0. Advances *p past those read. */
+lobj_result lobj__parse_reals(const char **p, const char *end, real *c, int count,
+                              int required);
+/* Whole file into a new buffer from the context's allocator (free with
+ * lobj__free). LOBJ_ERR_IO if it cannot be opened or read. */
+lobj_result lobj__read_file(lobj_ctx *lobj, const char *path, char **buf, size_t *len);
 
 #endif /* LOBJ_INTERNAL_H */

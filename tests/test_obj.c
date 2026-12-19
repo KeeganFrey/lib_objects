@@ -367,8 +367,152 @@ static void out_of_memory(void)
     CHECK(failures >= 3); /* vertices, indices, polygon, mesh */
 }
 
+/* ---- materials ---------------------------------------------------------- */
+
+static void usemtl_slots(void)
+{
+    const char text[] =
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\n"
+        "f 1 2 3\n"                    /* before any usemtl: no slot */
+        "usemtl  red paint  \n"        /* name is the rest of the line */
+        "f 1 2 3 4\n"                  /* quad: two triangles, slot 0 */
+        "usemtl blue\n"
+        "f 2 4 3\n"                    /* slot 1 */
+        "usemtl red paint\n"           /* seen before: slot 0 again */
+        "f 1 3 4\n"
+        "usemtl unused\n";             /* a slot no triangle uses */
+    lobj_ctx *lobj = ctx();
+    lobj_shape s;
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_parse_obj(lobj, text, sizeof text - 1, &s, &err);
+    CHECK(err == LOBJ_OK);
+    if (err == LOBJ_OK) {
+        CHECK(lobj_mesh_triangle_count(s.mesh) == 5);
+        CHECK(lobj_mesh_material_count(s.mesh) == 3);
+        CHECK(strcmp(lobj_mesh_material_name(s.mesh, 0), "red paint") == 0);
+        CHECK(strcmp(lobj_mesh_material_name(s.mesh, 1), "blue") == 0);
+        CHECK(strcmp(lobj_mesh_material_name(s.mesh, 2), "unused") == 0);
+        const uint32_t *mi = lobj_mesh_material_indices(s.mesh);
+        CHECK(mi[0] == LOBJ_MESH_NO_INDEX && mi[1] == 0 && mi[2] == 0 && mi[3] == 1 &&
+              mi[4] == 0);
+        lobj_shape_unref(lobj, &s, &err);
+    }
+
+    /* No usemtl: no slots. */
+    const char plain[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    lobj_mesh_parse_obj(lobj, plain, sizeof plain - 1, &s, &err);
+    CHECK(err == LOBJ_OK && lobj_mesh_material_count(s.mesh) == 0 &&
+          lobj_mesh_material_indices(s.mesh) == NULL);
+    lobj_shape_unref(lobj, &s, &err);
+
+    /* usemtl without a name. */
+    CHECK(parse_counts("v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl\nf 1 2 3\n", 0, 0) ==
+          LOBJ_ERR_PARSE);
+    CHECK(parse_counts("v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl   # c\nf 1 2 3\n", 0, 0) ==
+          LOBJ_ERR_PARSE);
+    /* mtllib is accepted by the plain loader. */
+    CHECK(parse_counts("mtllib a.mtl b.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", 3,
+                       1) == LOBJ_OK);
+    lobj_shutdown(lobj);
+}
+
+static int write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return 0;
+    fwrite(text, 1, strlen(text), f);
+    fclose(f);
+    return 1;
+}
+
+static void load_with_mtl(void)
+{
+    const char *obj_path = "./test_obj_mtl_tmp.obj";
+    CHECK(write_file(obj_path, "mtllib test_obj_mtl_a.mtl test_obj_mtl_b.mtl\n"
+                               "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+                               "usemtl shiny\nf 1 2 3\n"
+                               "usemtl matte\nf 1 3 2\n"
+                               "usemtl missing\nf 2 3 1\n"));
+    CHECK(write_file("test_obj_mtl_a.mtl", "newmtl shiny\nKd 1 0 0\nmap_Kd shiny.png\n"));
+    CHECK(write_file("test_obj_mtl_b.mtl", "newmtl matte\nKd 0 0 1\nd 0.5\n"
+                                           "newmtl shiny\nKd 0 1 0\n"));
+
+    test_alloc_state st = { 0, 0, -1 };
+    lobj_ctx *lobj = test_ctx(&st);
+    lobj_shape s;
+    lobj_mtl *mtl = (lobj_mtl *)&st; /* garbage: must be overwritten */
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_load_obj_with_mtl(lobj, obj_path, &s, &mtl, &err);
+    CHECK(err == LOBJ_OK && s.type == LOBJ_SHAPE_MESH && mtl != NULL);
+    if (err == LOBJ_OK) {
+        CHECK(lobj_mtl_count(mtl) == 3);
+        const lobj_mtl_material *m =
+            lobj_mtl_find(mtl, lobj_mesh_material_name(s.mesh, 0));
+        /* "shiny" is in both files: the first file listed wins. */
+        CHECK(m && m->color.x == 1 && m->color.y == 0);
+        CHECK(m && m->diffuse_map && strcmp(m->diffuse_map, "shiny.png") == 0);
+        m = lobj_mtl_find(mtl, lobj_mesh_material_name(s.mesh, 1));
+        CHECK(m && m->color.z == 1 && NEAR(m->color.w, (real)0.5));
+        CHECK(lobj_mtl_find(mtl, lobj_mesh_material_name(s.mesh, 2)) == NULL);
+        lobj_shape_unref(lobj, &s, &err);
+        lobj_mtl_destroy(lobj, mtl);
+    }
+    lobj_shutdown(lobj);
+    CHECK(test_live_blocks(&st) == 0);
+
+    /* Every allocation failure is reported and leaks nothing. */
+    int failures = 0;
+    for (long k = 0; k < 200; k++) {
+        test_alloc_state fs = { 0, 0, k };
+        lobj = test_ctx(&fs);
+        lobj_mesh_load_obj_with_mtl(lobj, obj_path, &s, &mtl, &err);
+        if (err == LOBJ_OK) {
+            lobj_shape_unref(lobj, &s, &err);
+            lobj_mtl_destroy(lobj, mtl);
+            lobj_shutdown(lobj);
+            CHECK(test_live_blocks(&fs) == 0);
+            break;
+        }
+        failures++;
+        CHECK(err == LOBJ_ERR_OUT_OF_MEMORY && s.type == LOBJ_SHAPE_NONE && mtl == NULL);
+        lobj_shutdown(lobj);
+        CHECK(test_live_blocks(&fs) == 0);
+    }
+    CHECK(failures >= 5);
+
+    /* A named MTL file that does not exist. */
+    remove("test_obj_mtl_b.mtl");
+    lobj = ctx();
+    s = lobj_shape_sphere(1);
+    err = ERR_GARBAGE;
+    lobj_mesh_load_obj_with_mtl(lobj, obj_path, &s, &mtl, &err);
+    CHECK(err == LOBJ_ERR_IO && s.type == LOBJ_SHAPE_NONE && mtl == NULL);
+
+    /* An OBJ without mtllib gives an empty library. */
+    CHECK(write_file(obj_path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"));
+    lobj_mesh_load_obj_with_mtl(lobj, obj_path, &s, &mtl, &err);
+    CHECK(err == LOBJ_OK && mtl && lobj_mtl_count(mtl) == 0);
+    if (err == LOBJ_OK) {
+        lobj_shape_unref(lobj, &s, &err);
+        lobj_mtl_destroy(lobj, mtl);
+    }
+
+    err = ERR_GARBAGE;
+    lobj_mesh_load_obj_with_mtl(lobj, NULL, &s, &mtl, &err);
+    CHECK(err == LOBJ_ERR_INVALID_ARG && mtl == NULL);
+    lobj_mesh_load_obj_with_mtl(lobj, "no/such/file.obj", &s, &mtl, &err);
+    CHECK(err == LOBJ_ERR_IO && mtl == NULL && s.type == LOBJ_SHAPE_NONE);
+    lobj_shutdown(lobj);
+
+    remove(obj_path);
+    remove("test_obj_mtl_a.mtl");
+}
+
 int main(void)
 {
+    RUN(usemtl_slots);
+    RUN(load_with_mtl);
     RUN(cube_file);
     RUN(syntax_variants);
     RUN(uvs_and_normals);

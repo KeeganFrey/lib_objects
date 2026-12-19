@@ -7,8 +7,10 @@
 #include "lib_objects/lobj_ctx.h"
 #include "lib_objects/lobj_mass.h"
 #include "lib_objects/lobj_material.h"
+#include "lib_objects/lobj_mtl.h"
 #include "lib_objects/lobj_obj.h"
 #include "lib_objects/lobj_shape.h"
+#include "lib_objects/lobj_version.h"
 #include "test_check.h"
 
 #include <limits>

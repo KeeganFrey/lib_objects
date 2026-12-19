@@ -178,6 +178,81 @@ static void fixed_ref_unref(void)
     lobj_shutdown(lobj);
 }
 
+/* ---- plane -------------------------------------------------------------- */
+
+static int is_pinf(real x) { return x > 0 && !lobj_real_is_finite(x); }
+static int is_ninf(real x) { return x < 0 && !lobj_real_is_finite(x); }
+
+static void plane_queries(void)
+{
+    /* Ground at y = 2, solid below. */
+    lobj_shape s = lobj_shape_plane(V3(0, 1, 0), 2);
+    CHECK(s.type == LOBJ_SHAPE_PLANE);
+    CHECK(VNEAR(s.plane.normal, V3(0, 1, 0)) && s.plane.offset == 2);
+    lobj_shape t = lobj_shape_plane_through(V3(0, 1, 0), V3(5, 2, -7));
+    CHECK(t.plane.offset == 2);
+
+    CHECK(is_pinf(lobj_shape_volume(&s)));
+
+    /* Axis-aligned normal: bounded above only. */
+    lobj_aabb b = lobj_shape_local_aabb(&s);
+    CHECK(is_ninf(b.min.x) && is_ninf(b.min.y) && is_ninf(b.min.z));
+    CHECK(is_pinf(b.max.x) && b.max.y == 2 && is_pinf(b.max.z));
+    CHECK(!lobj_aabb_is_empty(&b));
+
+    /* Negative axis normal: solid is y >= 3, bounded below. */
+    lobj_shape ceil = lobj_shape_plane(V3(0, -1, 0), -3);
+    b = lobj_shape_local_aabb(&ceil);
+    CHECK(b.min.y == 3 && is_pinf(b.max.y) && is_ninf(b.min.x));
+
+    /* Tilted normal: infinite everywhere. */
+    real h = lobj_real_sqrt((real)0.5);
+    lobj_shape tilt = lobj_shape_plane(V3(h, h, 0), 0);
+    b = lobj_shape_local_aabb(&tilt);
+    CHECK(is_ninf(b.min.x) && is_ninf(b.min.y) && is_ninf(b.min.z));
+    CHECK(is_pinf(b.max.x) && is_pinf(b.max.y) && is_pinf(b.max.z));
+
+    /* Support along the normal: the closest point to the origin. */
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, 3, 0)), V3(0, 2, 0)));
+    CHECK(VNEAR(lobj_shape_support(&tilt, V3(1, 1, 0)), V3(0, 0, 0)));
+    /* Zero direction: a point on the plane. */
+    CHECK(VNEAR(lobj_shape_support(&s, V3(0, 0, 0)), V3(0, 2, 0)));
+    /* Up and sideways: slides along the plane, y stays on it. */
+    lobj_vec3 p = lobj_shape_support(&s, V3(1, 1, 0));
+    CHECK(is_pinf(p.x) && p.y == 2 && p.z == 0);
+    /* Exactly sideways. */
+    p = lobj_shape_support(&s, V3(0, 0, -1));
+    CHECK(p.x == 0 && p.y == 2 && is_ninf(p.z));
+    /* Into the solid: infinitely far along dir. */
+    p = lobj_shape_support(&s, V3(1, -1, 0));
+    CHECK(is_pinf(p.x) && is_ninf(p.y) && p.z == 0);
+    p = lobj_shape_support(&s, V3(0, -1, 0));
+    CHECK(p.x == 0 && is_ninf(p.y) && p.z == 0);
+}
+
+static void plane_world_aabb(void)
+{
+    lobj_shape s = lobj_shape_plane(V3(0, 1, 0), 2);
+
+    /* Moved up by 1: the bound moves with it. */
+    lobj_transform t = lobj_transform_make(V3(4, 1, -3), lobj_quat_identity());
+    lobj_aabb b = lobj_shape_world_aabb(&s, &t);
+    CHECK(NEAR(b.max.y, 3) && is_ninf(b.min.y) && is_pinf(b.max.x));
+
+    /* Turned upside down (180 degrees about z): normal (0, -1, 0) through
+     * (0, -2, 0) after the move up by 1 gives y >= -1. The rotated normal
+     * is (~0, -1, 0); whether x is exactly 0 depends on rounding, so only
+     * the infinite sides are checked strictly. */
+    t = lobj_transform_make(V3(0, 1, 0), rot(V3(0, 0, 1), (real)3.14159265358979));
+    b = lobj_shape_world_aabb(&s, &t);
+    CHECK(is_pinf(b.max.y) && is_ninf(b.min.x) && is_pinf(b.max.x));
+
+    /* Turned 90 degrees about z: normal (-1, 0, 0) up to rounding. */
+    t = lobj_transform_make(V3(0, 0, 0), rot(V3(0, 0, 1), (real)(3.14159265358979 / 2)));
+    b = lobj_shape_world_aabb(&s, &t);
+    CHECK(is_pinf(b.max.x) && is_ninf(b.min.y) && is_pinf(b.max.y));
+}
+
 int main(void)
 {
     RUN(none_shape);
@@ -189,6 +264,8 @@ int main(void)
     RUN(capsule_world_aabb);
     RUN(cylinder_queries);
     RUN(cylinder_world_aabb);
+    RUN(plane_queries);
+    RUN(plane_world_aabb);
     RUN(fixed_ref_unref);
     return TEST_EXIT_CODE();
 }

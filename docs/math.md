@@ -11,7 +11,7 @@ mass properties, materials and OBJ loading have their own page,
 
 **The header is the reference.** Every function is documented in
 lobj_math.h (in `include/lib_objects/`); this page does not repeat that
-list. To browse it as HTML, build the `docs` target (needs Doxygen):
+list. To browse it as HTML, build the `lobj_docs` target (needs Doxygen):
 
 ```sh
 cmake --build build --target lobj_docs   # output: build/docs/html/index.html
