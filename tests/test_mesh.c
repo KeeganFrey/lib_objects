@@ -1,10 +1,13 @@
 /* Tests for triangle meshes (design note §6.1, §8, §9.2): creation and
- * validation, queries, static-only mass, refcounting and out-of-memory. */
+ * validation, UVs and normals, queries, static-only mass, refcounting and
+ * out-of-memory. */
 #include "lib_objects/lobj_mass.h"
 #include "lib_objects/lobj_shape.h"
 #include "test_alloc.h"
 #include "test_check.h"
 #include "test_util.h"
+
+#include <string.h>
 
 /* An open mesh: a 2 x 2 quad in the XZ plane at y = 1, plus a vertex that
  * no triangle uses. */
@@ -12,6 +15,33 @@ static const lobj_vec3 quad_v[5] = {
     { -1, 1, -1 }, { 1, 1, -1 }, { 1, 1, 1 }, { -1, 1, 1 }, { 0, 5, 0 },
 };
 static const uint32_t quad_i[6] = { 0, 2, 1, 0, 3, 2 };
+
+/* UVs and normals for the quad. A seam on the shared edge 0-2 gives those
+ * corners a different UV on each triangle, and the last corner has no UV.
+ * The first normal is not unit length, to show normals are kept as given. */
+static const lobj_vec2 quad_uv[5] = {
+    { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { (real)0.5, (real)0.5 },
+};
+static const uint32_t quad_uv_i[6] = { 0, 2, 1, 4, 3, LOBJ_MESH_NO_INDEX };
+static const lobj_vec3 quad_n[2] = { { 0, 2, 0 }, { 0, 1, 0 } };
+static const uint32_t quad_n_i[6] = { 0, 0, 0, 1, 1, 1 };
+
+static lobj_mesh_desc quad_desc(void)
+{
+    lobj_mesh_desc d;
+    memset(&d, 0, sizeof d);
+    d.vertices = quad_v;
+    d.vertex_count = 5;
+    d.indices = quad_i;
+    d.index_count = 6;
+    d.uvs = quad_uv;
+    d.uv_count = 5;
+    d.uv_indices = quad_uv_i;
+    d.normals = quad_n;
+    d.normal_count = 2;
+    d.normal_indices = quad_n_i;
+    return d;
+}
 
 static lobj_ctx *ctx(void)
 {
@@ -37,9 +67,137 @@ static void create_and_read(void)
         CHECK(VNEAR(lobj_mesh_vertices(s.mesh)[i], quad_v[i]));
     for (int i = 0; i < 6; i++)
         CHECK(lobj_mesh_indices(s.mesh)[i] == quad_i[i]);
+    /* No UVs or normals. */
+    CHECK(lobj_mesh_uv_count(s.mesh) == 0 && lobj_mesh_uvs(s.mesh) == NULL &&
+          lobj_mesh_uv_indices(s.mesh) == NULL);
+    CHECK(lobj_mesh_normal_count(s.mesh) == 0 && lobj_mesh_normals(s.mesh) == NULL &&
+          lobj_mesh_normal_indices(s.mesh) == NULL);
     lobj_shape_unref(lobj, &s, &err);
     CHECK(err == LOBJ_OK && s.type == LOBJ_SHAPE_NONE);
     lobj_shutdown(lobj);
+}
+
+static void uvs_and_normals(void)
+{
+    lobj_ctx *lobj = ctx();
+    lobj_mesh_desc d = quad_desc();
+    lobj_shape s;
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_OK && s.type == LOBJ_SHAPE_MESH);
+    if (err != LOBJ_OK)
+        return;
+    const lobj_mesh *m = s.mesh;
+    CHECK(lobj_mesh_vertex_count(m) == 5 && lobj_mesh_triangle_count(m) == 2);
+    for (int i = 0; i < 5; i++)
+        CHECK(VNEAR(lobj_mesh_vertices(m)[i], quad_v[i]));
+    for (int i = 0; i < 6; i++)
+        CHECK(lobj_mesh_indices(m)[i] == quad_i[i]);
+
+    /* Copied, not referenced. */
+    CHECK(lobj_mesh_uv_count(m) == 5);
+    CHECK(lobj_mesh_uvs(m) != NULL && lobj_mesh_uvs(m) != quad_uv);
+    CHECK(lobj_mesh_uv_indices(m) != NULL && lobj_mesh_uv_indices(m) != quad_uv_i);
+    for (int i = 0; i < 5; i++)
+        CHECK(lobj_vec2_approx_eq(lobj_mesh_uvs(m)[i], quad_uv[i], EPS));
+    for (int i = 0; i < 6; i++)
+        CHECK(lobj_mesh_uv_indices(m)[i] == quad_uv_i[i]);
+
+    CHECK(lobj_mesh_normal_count(m) == 2);
+    CHECK(lobj_mesh_normals(m) != NULL && lobj_mesh_normals(m) != quad_n);
+    CHECK(VNEAR(lobj_mesh_normals(m)[0], V3(0, 2, 0))); /* not normalized */
+    CHECK(VNEAR(lobj_mesh_normals(m)[1], V3(0, 1, 0)));
+    for (int i = 0; i < 6; i++)
+        CHECK(lobj_mesh_normal_indices(m)[i] == quad_n_i[i]);
+
+    /* Attributes do not change the geometry queries. */
+    CHECK(aabb_near(lobj_shape_local_aabb(&s), V3(-1, 1, -1), V3(1, 5, 1)));
+    lobj_shape_unref(lobj, &s, &err);
+    CHECK(err == LOBJ_OK);
+
+    /* Normals only, and UVs only. */
+    d = quad_desc();
+    d.uvs = NULL;
+    d.uv_count = 0;
+    d.uv_indices = NULL;
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_OK);
+    if (err == LOBJ_OK) {
+        CHECK(lobj_mesh_uvs(s.mesh) == NULL && lobj_mesh_uv_indices(s.mesh) == NULL);
+        CHECK(lobj_mesh_normal_count(s.mesh) == 2 &&
+              lobj_mesh_normal_indices(s.mesh)[5] == 1);
+        lobj_shape_unref(lobj, &s, &err);
+    }
+    d = quad_desc();
+    d.normals = NULL;
+    d.normal_count = 0;
+    d.normal_indices = NULL;
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_OK);
+    if (err == LOBJ_OK) {
+        CHECK(lobj_mesh_normals(s.mesh) == NULL &&
+              lobj_mesh_normal_indices(s.mesh) == NULL);
+        CHECK(lobj_mesh_uv_count(s.mesh) == 5 &&
+              lobj_mesh_uv_indices(s.mesh)[5] == LOBJ_MESH_NO_INDEX);
+        lobj_shape_unref(lobj, &s, &err);
+    }
+    lobj_shutdown(lobj);
+}
+
+static int desc_rejected(const lobj_mesh_desc *d)
+{
+    lobj_ctx *lobj = ctx();
+    lobj_shape s = lobj_shape_sphere(1);
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_create_from_desc(lobj, d, &s, &err);
+    lobj_shutdown(lobj);
+    return err == LOBJ_ERR_INVALID_ARG && s.type == LOBJ_SHAPE_NONE;
+}
+
+static void invalid_attributes(void)
+{
+    CHECK(desc_rejected(NULL));
+
+    lobj_mesh_desc d = quad_desc();
+    d.uv_indices = NULL;                    /* UVs without indices */
+    CHECK(desc_rejected(&d));
+    d = quad_desc();
+    d.uvs = NULL;                           /* indices without UVs */
+    CHECK(desc_rejected(&d));
+    d = quad_desc();
+    d.uv_count = 0;                         /* arrays for a count of 0 */
+    CHECK(desc_rejected(&d));
+    d = quad_desc();
+    d.normal_count = 0;
+    CHECK(desc_rejected(&d));
+    d = quad_desc();
+    d.normal_indices = NULL;
+    CHECK(desc_rejected(&d));
+
+    uint32_t bad[6] = { 0, 1, 2, 3, 4, 5 }; /* 5 is out of range */
+    d = quad_desc();
+    d.uv_indices = bad;
+    CHECK(desc_rejected(&d));
+    uint32_t bad_n[6] = { 0, 0, 0, 1, 1, 2 };
+    d = quad_desc();
+    d.normal_indices = bad_n;
+    CHECK(desc_rejected(&d));
+
+    lobj_vec2 uv[5] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, (real)NAN }, { 0, 0 } };
+    d = quad_desc();
+    d.uvs = uv;
+    CHECK(desc_rejected(&d));
+    uv[3].y = (real)INFINITY;
+    CHECK(desc_rejected(&d));
+    lobj_vec3 n[2] = { { 0, 1, 0 }, { (real)NAN, 0, 0 } };
+    d = quad_desc();
+    d.normals = n;
+    CHECK(desc_rejected(&d));
+
+    /* A count of UINT32_MAX would make LOBJ_MESH_NO_INDEX a valid index. */
+    d = quad_desc();
+    d.uv_count = UINT32_MAX;
+    CHECK(desc_rejected(&d));
 }
 
 static void queries(void)
@@ -133,13 +291,29 @@ static void refcount_and_oom(void)
     err = ERR_GARBAGE;
     lobj_mesh_create(lobj, quad_v, 5, quad_i, 6, &s, &err);
     CHECK(err == LOBJ_ERR_OUT_OF_MEMORY && s.type == LOBJ_SHAPE_NONE);
+    lobj_mesh_desc d = quad_desc();
+    s = lobj_shape_sphere(1);
+    err = ERR_GARBAGE;
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_ERR_OUT_OF_MEMORY && s.type == LOBJ_SHAPE_NONE);
     lobj_shutdown(lobj);
     CHECK(test_live_blocks(&st) == 0);
+
+    /* With attributes the mesh is still one block. */
+    test_alloc_state st2 = { 0, 0, -1 };
+    lobj = test_ctx(&st2);
+    lobj_mesh_create_from_desc(lobj, &d, &s, &err);
+    CHECK(err == LOBJ_OK && test_live_blocks(&st2) == 2);
+    lobj_shape_unref(lobj, &s, &err);
+    lobj_shutdown(lobj);
+    CHECK(test_live_blocks(&st2) == 0);
 }
 
 int main(void)
 {
     RUN(create_and_read);
+    RUN(uvs_and_normals);
+    RUN(invalid_attributes);
     RUN(queries);
     RUN(invalid_input);
     RUN(degenerate_triangles_allowed);

@@ -38,6 +38,7 @@ for `real`; C++ uses the `std::` overloads instead.
 
 | Type             | Contents                    | Notes                                         |
 |------------------|-----------------------------|-----------------------------------------------|
+| `lobj_vec2`      | `x, y`                      | Texture coordinate (u, v)                     |
 | `lobj_vec3`      | `x, y, z`                   | Point or direction                            |
 | `lobj_vec4`      | `x, y, z, w`                | Homogeneous point/direction, or RGBA color    |
 | `lobj_quat`      | `x, y, z, w`                | `w` is the scalar part; unit length for rotations |

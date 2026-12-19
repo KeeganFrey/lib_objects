@@ -242,6 +242,7 @@ Everything else is specific to this library and uses the `lobj_` prefix.
 typedef float real;                     /* shared; see above */
 
 typedef struct { real x, y, z, w; }		lobj_quat;
+typedef struct { real x, y; }			lobj_vec2;	/* texture coordinates */
 typedef struct { real x, y, z; }		lobj_vec3;
 typedef struct { real x, y, z, w; }		lobj_vec4;
 /* column-major */
@@ -272,8 +273,8 @@ typedef struct {
 | Capsule      | radius, half-height (along local Y)     | fixed    | 1     |
 | Cylinder     | radius, half-height                     | fixed    | 2     |
 | Convex hull  | vertices (+ faces/edges for collision)  | variable | 2     |
-| Triangle mesh| vertices, indices (static only)         | variable | 3     |
-|.obj file load| mesh that loads using a .obj input      | variable | 3     |
+| Triangle mesh| vertices, indices (static only); optional UVs and normals with per-corner indices | variable | 3     |
+|.obj file load| mesh that loads using a .obj input, keeping `vt` and `vn` | variable | 3     |
 | Compound     | list of (child shape, local transform)  | variable | 4     |
 | Plane        | normal, offset (infinite, static only)  | fixed    | ?     |
 

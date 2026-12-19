@@ -55,6 +55,12 @@ typedef struct {
     real w; /**< Scalar part: cos(angle / 2) for a rotation. */
 } lobj_quat;
 
+/** 2D vector, such as a texture coordinate (u, v). */
+typedef struct {
+    real x; /**< X component, or u. */
+    real y; /**< Y component, or v. */
+} lobj_vec2;
+
 /** 3D vector or point. */
 typedef struct {
     real x; /**< X component. */
@@ -168,6 +174,32 @@ static inline bool lobj_real_approx_eq(real a, real b, real eps)
     real scale = lobj_real_max((real)1,
                                lobj_real_max(lobj_real_abs(a), lobj_real_abs(b)));
     return lobj_real_abs(a - b) <= eps * scale;
+}
+
+/** @} */
+
+/* ------------------------------------------------------------------------ */
+/** @name vec2
+ *  Only what texture coordinates need.
+ *  @{ */
+
+/** Vector from components. */
+static inline lobj_vec2 lobj_vec2_make(real x, real y)
+{
+    lobj_vec2 r = { x, y };
+    return r;
+}
+
+/** True if no component is NaN or infinite. */
+static inline bool lobj_vec2_is_finite(lobj_vec2 a)
+{
+    return lobj_real_is_finite(a.x) && lobj_real_is_finite(a.y);
+}
+
+/** lobj_real_approx_eq() on every component. */
+static inline bool lobj_vec2_approx_eq(lobj_vec2 a, lobj_vec2 b, real eps)
+{
+    return lobj_real_approx_eq(a.x, b.x, eps) && lobj_real_approx_eq(a.y, b.y, eps);
 }
 
 /** @} */

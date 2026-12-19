@@ -2,11 +2,13 @@
  * @file lobj_obj.h
  * @brief Loading triangle meshes from Wavefront OBJ files (design note §6.1).
  *
- * Only geometry is read: `v` (vertex positions) and `f` (faces). Faces
- * with more than three vertices are split into a triangle fan, which is
- * correct for convex polygons. Texture coordinates, normals, groups,
- * objects, smoothing groups and materials are accepted and ignored, as is
- * any other statement. All objects in the file go into one mesh.
+ * Reads `v` (vertex positions), `vt` (texture coordinates), `vn` (normals)
+ * and `f` (faces). Faces with more than three vertices are split into a
+ * triangle fan, which is correct for convex polygons. Texture coordinates
+ * and normals are kept on the mesh with their own per-corner indices (see
+ * lobj_mesh_desc), so a position is never duplicated because of them.
+ * Groups, objects, smoothing groups and materials are accepted and ignored,
+ * as is any other statement. All objects in the file go into one mesh.
  *
  * Numbers are parsed without the C locale, so a program that has called
  * setlocale() still reads `1.5` correctly. Line continuations (a
@@ -36,8 +38,15 @@ extern "C" {
  *
  * Vertex indices may be positive (1-based) or negative (relative to the
  * last vertex read so far), in any of the forms `i`, `i/t`, `i//n` and
- * `i/t/n`. Extra vertex components (such as `w` or vertex colors) are
- * ignored.
+ * `i/t/n`; texture and normal indices work the same way against the `vt`
+ * and `vn` lists. Extra vertex components (such as `w` or vertex colors)
+ * are ignored. A `vt` needs at least u; v defaults to 0 and w is ignored.
+ * A `vn` needs x, y and z and is kept as given, not normalized.
+ *
+ * If the file has any `vt` statements the mesh keeps all of them, and a
+ * face corner without a texture index gets LOBJ_MESH_NO_INDEX; with none,
+ * the mesh has no UVs (lobj_mesh_uvs() is NULL). Normals work the same
+ * way.
  *
  * @param lobj     Context; its allocator is used for the mesh and for
  *                 temporary memory.
@@ -48,10 +57,10 @@ extern "C" {
  *                 caller). Set to LOBJ_SHAPE_NONE on failure.
  * @param[out] err Always written. Must not be NULL.
  *                 - LOBJ_OK on success.
- *                 - LOBJ_ERR_PARSE if a `v` or `f` statement is malformed, a
- *                   coordinate is not a finite `real`, an index is 0 or
- *                   refers to a vertex that does not exist, or the text has
- *                   no faces.
+ *                 - LOBJ_ERR_PARSE if a `v`, `vt`, `vn` or `f` statement
+ *                   is malformed, a coordinate is not a finite `real`, an
+ *                   index is 0 or refers to a vertex, texture coordinate or
+ *                   normal that does not exist, or the text has no faces.
  *                 - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
  */
 void lobj_mesh_parse_obj(lobj_ctx *lobj, const char *text, size_t length,

@@ -152,16 +152,66 @@ into tetrahedra from its vertex centroid, in double.
 `lobj_mesh_create()` copies vertex and index arrays as given: degenerate
 triangles and unused vertices are kept. Indices are 32-bit.
 
-lobj_obj.h reads the geometry of a Wavefront OBJ file, from memory
+### UVs and normals
+
+A mesh can also carry texture coordinates (`lobj_vec2`) and normals for
+whoever draws it. Pass them to `lobj_mesh_create_from_desc()` in a
+`lobj_mesh_desc`; `lobj_mesh_create()` is the same call with positions only.
+
+Positions, UVs and normals each have their own array and their own index
+array, as in an OBJ file. Every index array has one entry per triangle
+corner, so corner `k` uses `vertices[indices[k]]`, `uvs[uv_indices[k]]` and
+`normals[normal_indices[k]]`:
+
+```c
+const lobj_mesh *m = shape.mesh;
+const uint32_t *vi = lobj_mesh_indices(m);
+const uint32_t *ti = lobj_mesh_uv_indices(m);     /* NULL: no UVs */
+const uint32_t *ni = lobj_mesh_normal_indices(m); /* NULL: no normals */
+for (size_t k = 0; k < 3 * lobj_mesh_triangle_count(m); k++) {
+    lobj_vec3 p = lobj_mesh_vertices(m)[vi[k]];
+    if (ti && ti[k] != LOBJ_MESH_NO_INDEX) { lobj_vec2 uv = lobj_mesh_uvs(m)[ti[k]]; }
+    if (ni && ni[k] != LOBJ_MESH_NO_INDEX) { lobj_vec3 n = lobj_mesh_normals(m)[ni[k]]; }
+}
+```
+
+The reason for separate indices rather than one index per vertex: at a
+texture seam or a hard edge, one position needs a different UV or normal
+on each side. Welding them into GPU-style vertices would duplicate the
+position, which splits the surface the physics engine sees. Keeping the
+streams separate leaves the collision geometry exactly as authored and
+loses nothing; a renderer can build its own welded vertex buffer from the
+`(position, uv, normal)` triples.
+
+- UVs and normals are optional and independent. A mesh without them returns
+  a count of 0 and NULL arrays.
+- A corner with no UV or no normal has `LOBJ_MESH_NO_INDEX` (`UINT32_MAX`),
+  so faces with and without them can be mixed. Counts of UVs and normals are
+  therefore limited to `UINT32_MAX - 1`.
+- Normals are stored as given: not normalized, not computed when missing.
+- They have no effect on the queries or on mass properties.
+- Non-finite UVs or normals and out-of-range indices give
+  `LOBJ_ERR_INVALID_ARG`. The mesh is still one allocation.
+
+### OBJ files
+
+lobj_obj.h reads a Wavefront OBJ file, from memory
 (`lobj_mesh_parse_obj()`) or from a file (`lobj_mesh_load_obj()`):
 
-- Only `v` and `f` are read. Polygons are split into triangle fans, which
-  is right for convex polygons. Texture coordinates, normals, groups,
-  materials and any other statement are ignored, and all objects in the
-  file go into one mesh.
+- `v`, `vt`, `vn` and `f` are read. Polygons are split into triangle fans,
+  which is right for convex polygons, and each corner keeps its UV and
+  normal index. Groups, materials and any other statement are ignored, and
+  all objects in the file go into one mesh.
 - Face references can be positive (1-based) or negative (relative), in the
-  forms `i`, `i/t`, `i//n` and `i/t/n`. The `t` and `n` fields are checked
-  for form, not used.
+  forms `i`, `i/t`, `i//n` and `i/t/n`, for positions, UVs and normals
+  alike. A `t` or `n` index that refers to a `vt` or `vn` that does not
+  exist is an error.
+- `vt u [v [w]]`: `v` defaults to 0 and `w` is ignored. `vn x y z` is kept
+  as given.
+- If the file has any `vt` lines the mesh keeps all of them, used or not
+  (like unused positions); corners without a `t` field get
+  `LOBJ_MESH_NO_INDEX`. A file with no `vt` lines gives a mesh with no UVs.
+  Normals work the same way.
 - Numbers are parsed without the C locale, so `1.5` reads correctly after
   `setlocale()`. A coordinate that is not a finite `real` is an error.
 - Malformed text gives `LOBJ_ERR_PARSE`; a file that cannot be opened or
@@ -225,5 +275,6 @@ specification for the edge cases (design note §10): `test_shape.c`,
 `test_obj.c` and `test_compound.c`. They hold whether `real` is `float` or
 `double`. Among them: invalid dimensions and NaN input, `float` underflow
 and overflow in mass properties, hulls from jittered flat faces and at
-extreme scales, malformed OBJ text, nested compounds, allocator failures, and shapes
+extreme scales, OBJ UVs and normals across seams and mixed face forms,
+malformed OBJ text, nested compounds, allocator failures, and shapes
 released with the wrong context.

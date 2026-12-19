@@ -84,8 +84,10 @@ typedef struct lobj_convex_hull lobj_convex_hull;
 /**
  * @brief Triangle mesh (opaque, heap-owned, refcounted, static only).
  *
- * Created with lobj_mesh_create() or loaded from an OBJ file, and read
- * through the lobj_mesh_* accessors. Immutable after creation. A mesh need
+ * Created with lobj_mesh_create(), lobj_mesh_create_from_desc() or loaded
+ * from an OBJ file, and read through the lobj_mesh_* accessors. It may also
+ * carry texture coordinates and normals for rendering, indexed per
+ * triangle corner. Immutable after creation. A mesh need
  * not be closed, so it has no volume or mass: use it for static geometry
  * with lobj_mass_props_static().
  */
@@ -228,8 +230,84 @@ const uint32_t  *lobj_convex_hull_indices(const lobj_convex_hull *h);
  *  @{ */
 
 /**
- * @brief Creates a triangle mesh from copies of the given arrays.
+ * @brief "No attribute" in a mesh's UV or normal index array: that
+ * triangle corner has no texture coordinate or no normal.
+ */
+#define LOBJ_MESH_NO_INDEX UINT32_MAX
+
+/**
+ * @brief Everything a triangle mesh is made from, for
+ * lobj_mesh_create_from_desc().
  *
+ * Positions, texture coordinates (UVs) and normals each have their own
+ * array and their own index array, as in an OBJ file. Every index array has
+ * one entry per triangle corner (index_count entries), so corner k of the
+ * mesh uses position `vertices[indices[k]]`, UV `uvs[uv_indices[k]]` and
+ * normal `normals[normal_indices[k]]`. A corner can then have a different
+ * UV or normal on each triangle that shares its position, as at a texture
+ * seam or a hard edge, without the position being duplicated.
+ *
+ * UVs and normals are optional and independent of each other. To leave one
+ * out, set its count to 0 and both of its pointers to NULL (a
+ * zero-initialized desc has neither). An index of LOBJ_MESH_NO_INDEX means
+ * that one corner has no UV or normal.
+ *
+ * Normals are stored as given: they are not normalized, and need not be
+ * unit length.
+ */
+typedef struct {
+    const lobj_vec3 *vertices;       /**< vertex_count positions. */
+    size_t           vertex_count;   /**< 1 to UINT32_MAX. */
+    const uint32_t  *indices;        /**< index_count position indices,
+                                          three per triangle,
+                                          counter-clockwise seen from the
+                                          front. */
+    size_t           index_count;    /**< A non-zero multiple of 3. */
+
+    const lobj_vec2 *uvs;            /**< uv_count texture coordinates, or
+                                          NULL if uv_count is 0. */
+    size_t           uv_count;       /**< 0 to UINT32_MAX - 1. */
+    const uint32_t  *uv_indices;     /**< index_count UV indices, each
+                                          < uv_count or LOBJ_MESH_NO_INDEX;
+                                          NULL if uv_count is 0. */
+
+    const lobj_vec3 *normals;        /**< normal_count normals, or NULL if
+                                          normal_count is 0. */
+    size_t           normal_count;   /**< 0 to UINT32_MAX - 1. */
+    const uint32_t  *normal_indices; /**< index_count normal indices, each
+                                          < normal_count or
+                                          LOBJ_MESH_NO_INDEX; NULL if
+                                          normal_count is 0. */
+} lobj_mesh_desc;
+
+/**
+ * @brief Creates a triangle mesh, with optional UVs and normals, from
+ * copies of the arrays in desc.
+ *
+ * Degenerate (zero-area) triangles, unused vertices, UVs and normals are
+ * kept as given. The new shape starts with a reference count of 1, owned by
+ * the caller. UVs and normals do not affect any query or mass property:
+ * they are kept for whoever draws the mesh.
+ *
+ * @param lobj     Context; its allocator is used for the mesh.
+ * @param desc     The arrays; see lobj_mesh_desc. Must not be NULL.
+ * @param[out] out The new shape. Set to LOBJ_SHAPE_NONE on failure.
+ * @param[out] err Always written. Must not be NULL.
+ *                 - LOBJ_OK on success.
+ *                 - LOBJ_ERR_INVALID_ARG if desc is NULL, a required array
+ *                   is NULL, a count is out of range, an array is given
+ *                   for a count of 0, an index is out of range, or a
+ *                   position, UV or normal is not finite.
+ *                 - LOBJ_ERR_OUT_OF_MEMORY if the allocator failed.
+ */
+void lobj_mesh_create_from_desc(lobj_ctx *lobj, const lobj_mesh_desc *desc,
+                                lobj_shape *out, lobj_result *err);
+
+/**
+ * @brief Creates a triangle mesh without UVs or normals from copies of the
+ * given arrays.
+ *
+ * Same as lobj_mesh_create_from_desc() with only the position arrays set.
  * Degenerate (zero-area) triangles and unused vertices are kept as given.
  * The new shape starts with a reference count of 1, owned by the caller.
  *
@@ -259,6 +337,23 @@ const lobj_vec3 *lobj_mesh_vertices(const lobj_mesh *m);
 size_t           lobj_mesh_triangle_count(const lobj_mesh *m);
 /** Vertex indices, three per triangle. */
 const uint32_t  *lobj_mesh_indices(const lobj_mesh *m);
+
+/** Number of texture coordinates; 0 if the mesh has none. */
+size_t           lobj_mesh_uv_count(const lobj_mesh *m);
+/** The texture coordinates, or NULL if there are none. */
+const lobj_vec2 *lobj_mesh_uvs(const lobj_mesh *m);
+/** UV indices, one per triangle corner (3 * lobj_mesh_triangle_count()),
+ *  each < lobj_mesh_uv_count() or LOBJ_MESH_NO_INDEX; NULL if the mesh has
+ *  no UVs. */
+const uint32_t  *lobj_mesh_uv_indices(const lobj_mesh *m);
+
+/** Number of normals; 0 if the mesh has none. */
+size_t           lobj_mesh_normal_count(const lobj_mesh *m);
+/** The normals, as given (not normalized), or NULL if there are none. */
+const lobj_vec3 *lobj_mesh_normals(const lobj_mesh *m);
+/** Normal indices, one per triangle corner, each < lobj_mesh_normal_count()
+ *  or LOBJ_MESH_NO_INDEX; NULL if the mesh has no normals. */
+const uint32_t  *lobj_mesh_normal_indices(const lobj_mesh *m);
 
 /** @} */
 

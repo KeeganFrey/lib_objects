@@ -140,14 +140,22 @@ struct lobj_convex_hull {
 
 void lobj__hull_destroy(lobj_convex_hull *h);
 
-/* Triangle mesh. One block like the hull. Immutable after creation. */
+/* Triangle mesh. One block: this struct, then the real arrays (vertices,
+ * normals, uvs), then the index arrays, so each array is aligned for its
+ * type. Immutable after creation. */
 struct lobj_mesh {
     lobj__object base;
     size_t       vertex_count;
     size_t       triangle_count;
-    lobj_vec3   *vertices; /* vertex_count */
-    uint32_t    *indices;  /* 3 * triangle_count */
-    lobj_aabb    aabb;     /* local */
+    size_t       uv_count;       /* 0 if none */
+    size_t       normal_count;   /* 0 if none */
+    lobj_vec3   *vertices;       /* vertex_count */
+    uint32_t    *indices;        /* 3 * triangle_count */
+    lobj_vec2   *uvs;            /* uv_count, or NULL */
+    uint32_t    *uv_indices;     /* 3 * triangle_count, or NULL */
+    lobj_vec3   *normals;        /* normal_count, or NULL */
+    uint32_t    *normal_indices; /* 3 * triangle_count, or NULL */
+    lobj_aabb    aabb;           /* local */
 };
 
 void lobj__mesh_destroy(lobj_mesh *m);
