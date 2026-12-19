@@ -153,12 +153,20 @@ lobj_result lobj__mtl_builder_add(lobj__mtl_builder *b, const char *text, size_t
             return LOBJ_ERR_PARSE; /* before the first newmtl */
 
         if (kd) {
+            /* "Kd spectral file [factor]" and "Kd xyz x [y z]" give the color
+             * in forms this library does not convert; the line is skipped
+             * and the color stays as it was, so one such material does not
+             * fail the whole file. */
+            const char *q2 = q, *t2;
+            size_t l2;
+            if (lobj__next_token(&q2, line_end, &t2, &l2) &&
+                (lobj__token_is(t2, l2, "spectral") || lobj__token_is(t2, l2, "xyz")))
+                continue;
             real c[3];
             lobj_result r = lobj__parse_reals(&q, line_end, c, 1, 1);
             if (r != LOBJ_OK)
                 return r;
-            const char *q2 = q, *t2;
-            size_t l2;
+            q2 = q;
             if (lobj__next_token(&q2, line_end, &t2, &l2)) {
                 r = lobj__parse_reals(&q, line_end, c + 1, 2, 2);
                 if (r != LOBJ_OK)

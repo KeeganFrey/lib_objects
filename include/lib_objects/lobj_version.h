@@ -21,7 +21,7 @@
 
 #define LOBJ_VERSION_MAJOR 0 /**< Major version. */
 #define LOBJ_VERSION_MINOR 2 /**< Minor version. */
-#define LOBJ_VERSION_PATCH 0 /**< Patch version. */
+#define LOBJ_VERSION_PATCH 1 /**< Patch version. */
 
 /** A version as one comparable number: major * 10000 + minor * 100 + patch. */
 #define LOBJ_MAKE_VERSION(major, minor, patch) \

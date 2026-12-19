@@ -142,7 +142,8 @@ static void malformed(void)
     CHECK(fails_with("map_Kd a.png\n", LOBJ_ERR_PARSE));
     CHECK(fails_with("newmtl a\nKd\n", LOBJ_ERR_PARSE));
     CHECK(fails_with("newmtl a\nKd 1 1\n", LOBJ_ERR_PARSE));    /* two values */
-    CHECK(fails_with("newmtl a\nKd spectral file.rfl\n", LOBJ_ERR_PARSE));
+    CHECK(fails_with("newmtl a\nKd red\n", LOBJ_ERR_PARSE));
+    CHECK(fails_with("Kd spectral file.rfl\nnewmtl a\n", LOBJ_ERR_PARSE)); /* before newmtl */
     CHECK(fails_with("newmtl a\nKd 1e999 0 0\n", LOBJ_ERR_PARSE));
     CHECK(fails_with("newmtl a\nd\n", LOBJ_ERR_PARSE));
     CHECK(fails_with("newmtl a\nd -halo\n", LOBJ_ERR_PARSE));
@@ -156,6 +157,30 @@ static void malformed(void)
     lobj_result err = ERR_GARBAGE;
     lobj_mtl_parse(lobj, NULL, 5, &mtl, &err);
     CHECK(err == LOBJ_ERR_INVALID_ARG && mtl == NULL);
+    lobj_shutdown(lobj);
+}
+
+/* "Kd spectral ..." and "Kd xyz ..." are skipped: the color stays at its
+ * default, or at an earlier Kd, and the rest of the file still loads. */
+static void kd_other_forms_skipped(void)
+{
+    const char text[] = "newmtl spec\nKd spectral wood.rfl 0.5\nmap_Kd w.png\n"
+                        "newmtl xyz\nKd 0.2 0.3 0.4\nKd xyz 0.1 0.2 0.3\n"
+                        "newmtl after\nKd 0 1 0\n";
+    lobj_ctx *lobj = ctx();
+    lobj_mtl *mtl;
+    lobj_result err = ERR_GARBAGE;
+    lobj_mtl_parse(lobj, text, sizeof text - 1, &mtl, &err);
+    CHECK(err == LOBJ_OK);
+    if (err == LOBJ_OK) {
+        const lobj_mtl_material *m = lobj_mtl_materials(mtl);
+        CHECK(lobj_mtl_count(mtl) == 3);
+        CHECK(V4NEAR(m[0].color, 1, 1, 1, 1));
+        CHECK(m[0].diffuse_map && strcmp(m[0].diffuse_map, "w.png") == 0);
+        CHECK(V4NEAR(m[1].color, 0.2, 0.3, 0.4, 1));
+        CHECK(V4NEAR(m[2].color, 0, 1, 0, 1));
+        lobj_mtl_destroy(lobj, mtl);
+    }
     lobj_shutdown(lobj);
 }
 
@@ -232,6 +257,7 @@ int main(void)
     RUN(d_and_tr_last_wins);
     RUN(duplicates_and_empty);
     RUN(malformed);
+    RUN(kd_other_forms_skipped);
     RUN(ignored_statements_ok);
     RUN(load_file);
     RUN(out_of_memory);

@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
-# The version is written once, in lobj_version.h; read it from there.
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects/lobj_version.h"
+# The version is written once, in lobj_version.h; read it from there, and
+# re-run CMake whenever that header changes so PROJECT_VERSION never goes
+# stale.
+set(lobj_version_header "${CMAKE_CURRENT_SOURCE_DIR}/include/lib_objects/lobj_version.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${lobj_version_header}")
+file(STRINGS "${lobj_version_header}"
      lobj_version_lines REGEX "^#define LOBJ_VERSION_(MAJOR|MINOR|PATCH) ")
 foreach(part MAJOR MINOR PATCH)
     if(NOT lobj_version_lines MATCHES "LOBJ_VERSION_${part} +([0-9]+)")

@@ -281,7 +281,9 @@ file's `usemtl` names refer to (design note §7.1). A library
 - a **color**: RGB from `Kd` (one value means grey) and alpha from `d`, or
   `1 - Tr`; whichever of `d` and `Tr` comes last wins. It defaults to opaque
   white, so a material with only a texture shows the texture unchanged. The
-  values are used as given, as linear color like `lobj_render_material`;
+  values are used as given, as linear color like `lobj_render_material`.
+  The `Kd spectral ...` and `Kd xyz ...` forms are skipped and leave the
+  color as it was, so a file that uses them still loads;
 - a **diffuse texture file name** (`map_Kd`), as written in the file and so
   normally relative to it, or NULL. Options such as `-s 1 1 1` are skipped
   and the file name is the rest of the line, so it may contain spaces.
@@ -304,16 +306,23 @@ lobj_mtl_destroy(lobj, mtl);
 lobj_shape_unref(lobj, &mesh, &err);
 ```
 
-- `lobj_mesh_load_obj_with_mtl()` reads every `mtllib` file relative to the
-  OBJ file's directory into one library; when two files define a name, the
-  first file wins. A missing MTL file is `LOBJ_ERR_IO`, and then neither the
-  mesh nor the library is returned. Use `lobj_mesh_load_obj()` to ignore
-  MTL files.
+- `lobj_mesh_load_obj_with_mtl()` reads every `mtllib` file into one
+  library; when two files define a name, the first file wins. A missing MTL
+  file is `LOBJ_ERR_IO`, and then neither the mesh nor the library is
+  returned. Use `lobj_mesh_load_obj()` to ignore MTL files.
+- `mtllib` names: relative names are relative to the OBJ file's directory,
+  absolute ones (`/x.mtl`, `C:/x.mtl`) are used as they are. Each line is
+  first tried as a single file name, because exporters write names with
+  spaces; only if that file does not exist is it split into one name per
+  word, as the OBJ format specifies. Names are opened as written, `..`
+  included, so an untrusted OBJ can make the loader read any MTL file it
+  names; the contents are only ever parsed as MTL.
 - `lobj_mtl_find()` compares names exactly and returns the first match.
 - A library is not a shape: it is created and destroyed
   (`lobj_mtl_destroy()`), not reference counted. It belongs to its context,
   like a shape, and counts towards the debug leak check at shutdown.
-- `newmtl` without a name, a missing or non-finite `Kd`/`d`/`Tr` value,
+- `newmtl` without a name, a missing or non-finite `Kd`/`d`/`Tr` value
+  (other than the skipped `Kd` forms),
   `map_Kd` without a file name, or one of those before the first `newmtl`
   give `LOBJ_ERR_PARSE`.
 

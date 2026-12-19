@@ -95,9 +95,14 @@ void lobj_mesh_load_obj(lobj_ctx *lobj, const char *path, lobj_shape *out,
  * @brief Loads an OBJ file and the MTL files it names.
  *
  * Loads the mesh like lobj_mesh_load_obj(), then reads every file named by
- * the OBJ's `mtllib` statements, relative to the directory of path, into
- * one material library (see lobj_mtl.h). Look up a mesh's material slots
- * in it by name:
+ * the OBJ's `mtllib` statements into one material library (see
+ * lobj_mtl.h). Relative names are relative to the directory of path;
+ * absolute ones (such as `/x.mtl` or `C:/x.mtl`) are used as they are. Each `mtllib`
+ * line is first tried as one file name, since exporters write names with
+ * spaces; if no such file exists and the line has several words, each word
+ * is a file, as the OBJ format specifies. Names are opened as written, so
+ * an untrusted OBJ file can make this read any MTL file it names (only
+ * ever parsed as MTL). Look up a mesh's material slots in it by name:
  *
  * @code
  * for (size_t i = 0; i < lobj_mesh_material_count(mesh.mesh); i++) {

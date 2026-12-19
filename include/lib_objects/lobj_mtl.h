@@ -11,7 +11,9 @@
  * Read statements:
  * - `newmtl name` starts a material. The name is the rest of the line,
  *   with surrounding whitespace removed.
- * - `Kd r [g b]`: diffuse color. With one value, g and b equal r.
+ * - `Kd r [g b]`: diffuse color. With one value, g and b equal r. The
+ *   `Kd spectral ...` and `Kd xyz ...` forms are skipped, leaving the color
+ *   as it was, so they do not fail the file.
  * - `d a` (also `d -halo a`): opacity, 1 = opaque.
  * - `Tr t`: transparency, the opposite of `d` (opacity = 1 - t). Whichever
  *   of `d` and `Tr` comes last wins.
@@ -80,8 +82,9 @@ typedef struct lobj_mtl lobj_mtl;
  *                 failure.
  * @param[out] err Always written. Must not be NULL.
  *                 - LOBJ_OK on success.
- *                 - LOBJ_ERR_PARSE if `newmtl` has no name, a `Kd`, `d` or
- *                   `Tr` value is missing or not a finite number, `map_Kd`
+ *                 - LOBJ_ERR_PARSE if `newmtl` has no name, a `Kd` (other
+ *                   than the spectral and xyz forms), `d` or `Tr` value is
+ *                   missing or not a finite number, `map_Kd`
  *                   has no file name, or one of those statements comes
  *                   before the first `newmtl`.
  *                 - LOBJ_ERR_INVALID_ARG if text is NULL with a non-zero

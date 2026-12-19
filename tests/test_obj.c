@@ -1,6 +1,10 @@
 /* Tests for OBJ loading (design note §6.1, phase 3): the statements and
  * index forms that are read, texture coordinates and normals, those that
  * are ignored, malformed input, file I/O and out-of-memory handling. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* getcwd */
+#endif
+
 #include "lib_objects/lobj_obj.h"
 #include "lib_objects/lobj_shape.h"
 #include "test_alloc.h"
@@ -9,6 +13,14 @@
 
 #include <stdio.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#define test_getcwd _getcwd
+#else
+#include <unistd.h>
+#define test_getcwd getcwd
+#endif
 
 static lobj_ctx *ctx(void)
 {
@@ -509,10 +521,78 @@ static void load_with_mtl(void)
     remove("test_obj_mtl_a.mtl");
 }
 
+/* Loads obj_text from a temporary OBJ file with MTL files; returns the
+ * result and, on success, the number of materials. */
+static lobj_result load_mtl_count(const char *obj_text, size_t *count)
+{
+    /* "./" gives the OBJ a directory part, so a wrongly joined absolute
+     * path ("./C:/...") would not be found. */
+    const char *obj_path = "./test_obj_mtlpath_tmp.obj";
+    *count = 0;
+    if (!write_file(obj_path, obj_text))
+        return LOBJ_ERR_IO;
+    lobj_ctx *lobj = ctx();
+    lobj_shape s;
+    lobj_mtl *mtl;
+    lobj_result err = ERR_GARBAGE;
+    lobj_mesh_load_obj_with_mtl(lobj, obj_path, &s, &mtl, &err);
+    if (err == LOBJ_OK) {
+        *count = lobj_mtl_count(mtl);
+        lobj_shape_unref(lobj, &s, &err);
+        lobj_mtl_destroy(lobj, mtl);
+        err = LOBJ_OK;
+    }
+    lobj_shutdown(lobj);
+    remove(obj_path);
+    return err;
+}
+
+/* mtllib file names: with spaces, several per line, and absolute. */
+static void mtllib_names(void)
+{
+    const char *tri = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    char text[1024];
+    size_t n;
+    CHECK(write_file("test obj spaced.mtl", "newmtl spaced\n"));
+    CHECK(write_file("test_obj_one.mtl", "newmtl one\n"));
+    CHECK(write_file("test_obj_two.mtl", "newmtl two\nnewmtl three\n"));
+
+    /* A single name containing spaces (as exporters write it). */
+    snprintf(text, sizeof text, "mtllib   test obj spaced.mtl  \n%s", tri);
+    CHECK(load_mtl_count(text, &n) == LOBJ_OK && n == 1);
+
+    /* Several names on one line (the spec's form). */
+    snprintf(text, sizeof text, "mtllib test_obj_one.mtl test_obj_two.mtl\n%s", tri);
+    CHECK(load_mtl_count(text, &n) == LOBJ_OK && n == 3);
+
+    /* Several mtllib lines, and an empty one, which is ignored. */
+    snprintf(text, sizeof text, "mtllib test_obj_one.mtl\nmtllib\nmtllib test_obj_two.mtl\n%s",
+             tri);
+    CHECK(load_mtl_count(text, &n) == LOBJ_OK && n == 3);
+
+    /* Neither the whole line nor every word exists. */
+    snprintf(text, sizeof text, "mtllib test_obj_one.mtl nope.mtl\n%s", tri);
+    CHECK(load_mtl_count(text, &n) == LOBJ_ERR_IO);
+
+    /* An absolute path is used as is, not joined to the OBJ's directory. */
+    char cwd[512];
+    const char *have_cwd = test_getcwd(cwd, (int)sizeof cwd);
+    CHECK(have_cwd != NULL);
+    if (have_cwd) {
+        snprintf(text, sizeof text, "mtllib %s/test_obj_one.mtl\n%s", cwd, tri);
+        CHECK(load_mtl_count(text, &n) == LOBJ_OK && n == 1);
+    }
+
+    remove("test obj spaced.mtl");
+    remove("test_obj_one.mtl");
+    remove("test_obj_two.mtl");
+}
+
 int main(void)
 {
     RUN(usemtl_slots);
     RUN(load_with_mtl);
+    RUN(mtllib_names);
     RUN(cube_file);
     RUN(syntax_variants);
     RUN(uvs_and_normals);

@@ -219,21 +219,24 @@ static lobj_result parse_usemtl(obj_parser *ps, const char *s, const char *e)
     return LOBJ_OK;
 }
 
-/* "mtllib file [file ...]": file names separated by whitespace. */
+/* "mtllib file [file ...]". The spec separates several names with
+ * whitespace, but exporters also write single names that contain spaces,
+ * so the whole rest of the line (trimmed) is kept here and split only when
+ * it is loaded (see load_mtllib_line). An empty mtllib is ignored. */
 static lobj_result parse_mtllib(obj_parser *ps, const char *p, const char *end)
 {
-    const char *tok;
-    size_t len;
-    while (lobj__next_token(&p, end, &tok, &len)) {
-        if (len > SIZE_MAX - ps->libs_len - 1 ||
-            !lobj__reserve(ps->lobj, (void **)&ps->libs, &ps->cap_libs,
-                           ps->libs_len + len + 1, 1))
-            return LOBJ_ERR_OUT_OF_MEMORY;
-        memcpy(ps->libs + ps->libs_len, tok, len);
-        ps->libs[ps->libs_len + len] = '\0';
-        ps->libs_len += len + 1;
-        ps->nlibs++;
-    }
+    lobj__trim(&p, &end);
+    size_t len = (size_t)(end - p);
+    if (len == 0)
+        return LOBJ_OK;
+    if (len > SIZE_MAX - ps->libs_len - 1 ||
+        !lobj__reserve(ps->lobj, (void **)&ps->libs, &ps->cap_libs,
+                       ps->libs_len + len + 1, 1))
+        return LOBJ_ERR_OUT_OF_MEMORY;
+    memcpy(ps->libs + ps->libs_len, p, len);
+    ps->libs[ps->libs_len + len] = '\0';
+    ps->libs_len += len + 1;
+    ps->nlibs++;
     return LOBJ_OK;
 }
 
@@ -375,6 +378,67 @@ static size_t dir_length(const char *path)
     return n;
 }
 
+/* True if [name, name + n) is an absolute path, or a Windows path with a
+ * drive (C:\x, C:x), which must not be joined to the OBJ's directory. */
+static bool is_absolute(const char *name, size_t n)
+{
+    if (n >= 1 && (name[0] == '/' || name[0] == '\\'))
+        return true;
+    return n >= 2 && name[1] == ':' &&
+           ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z'));
+}
+
+/* Reads the MTL file [name, name + n), relative to the first dir bytes of
+ * obj_path unless it is absolute, and adds its materials to b. */
+static lobj_result load_mtl_file(lobj__mtl_builder *b, lobj_ctx *lobj,
+                                 const char *obj_path, size_t dir, const char *name,
+                                 size_t n)
+{
+    if (is_absolute(name, n))
+        dir = 0;
+    if (n > SIZE_MAX - dir - 1)
+        return LOBJ_ERR_OUT_OF_MEMORY;
+    char *path = lobj__alloc(lobj, dir + n + 1);
+    if (!path)
+        return LOBJ_ERR_OUT_OF_MEMORY;
+    memcpy(path, obj_path, dir);
+    memcpy(path + dir, name, n);
+    path[dir + n] = '\0';
+    char *buf;
+    size_t len;
+    lobj_result r = lobj__read_file(lobj, path, &buf, &len);
+    lobj__free(lobj, path);
+    if (r == LOBJ_OK) {
+        r = lobj__mtl_builder_add(b, buf, len);
+        lobj__free(lobj, buf);
+    }
+    return r;
+}
+
+/* One mtllib line: first the whole line as one file name (exporters write
+ * names with spaces); if that file cannot be opened and the line has more
+ * than one word, each word as its own file (the spec's form). */
+static lobj_result load_mtllib_line(lobj__mtl_builder *b, lobj_ctx *lobj,
+                                    const char *obj_path, size_t dir, const char *line)
+{
+    size_t n = strlen(line);
+    lobj_result r = load_mtl_file(b, lobj, obj_path, dir, line, n);
+    bool several = false;
+    for (size_t i = 0; i < n; i++)
+        if (lobj__is_space(line[i]))
+            several = true;
+    if (r != LOBJ_ERR_IO || !several)
+        return r;
+    const char *p = line, *end = line + n, *tok;
+    size_t len;
+    while (lobj__next_token(&p, end, &tok, &len)) {
+        r = load_mtl_file(b, lobj, obj_path, dir, tok, len);
+        if (r != LOBJ_OK)
+            return r;
+    }
+    return LOBJ_OK;
+}
+
 /* Reads every mtllib file named by the parser, relative to the directory
  * of obj_path, into one library. */
 static lobj_result load_libraries(lobj_ctx *lobj, const obj_parser *ps,
@@ -384,24 +448,9 @@ static lobj_result load_libraries(lobj_ctx *lobj, const obj_parser *ps,
     if (!b)
         return LOBJ_ERR_OUT_OF_MEMORY;
     size_t dir = dir_length(obj_path);
-    const char *name = ps->libs;
-    for (size_t i = 0; i < ps->nlibs; i++, name += strlen(name) + 1) {
-        size_t nlen = strlen(name);
-        char *path = lobj__alloc(lobj, dir + nlen + 1);
-        if (!path) {
-            lobj__mtl_builder_destroy(b);
-            return LOBJ_ERR_OUT_OF_MEMORY;
-        }
-        memcpy(path, obj_path, dir);
-        memcpy(path + dir, name, nlen + 1);
-        char *buf;
-        size_t len;
-        lobj_result r = lobj__read_file(lobj, path, &buf, &len);
-        lobj__free(lobj, path);
-        if (r == LOBJ_OK) {
-            r = lobj__mtl_builder_add(b, buf, len);
-            lobj__free(lobj, buf);
-        }
+    const char *line = ps->libs;
+    for (size_t i = 0; i < ps->nlibs; i++, line += strlen(line) + 1) {
+        lobj_result r = load_mtllib_line(b, lobj, obj_path, dir, line);
         if (r != LOBJ_OK) {
             lobj__mtl_builder_destroy(b);
             return r;
